@@ -241,7 +241,13 @@ r.get('/bookings', requirePerm('bookings.view'), async (req, res) => {
   const { status, from, to, q, source } = req.query;
   const vals = [req.hotelId];
   const conds = ['b.hotel_id = $1'];
-  if (status) { vals.push(status); conds.push(`b.status = $${vals.length}`); }
+  // In house / checked out / no-show come from the stays (the stored status only knows requested/confirmed/cancelled).
+  if (status === 'checked_in') conds.push(`b.status = 'confirmed' AND EXISTS (SELECT 1 FROM stays s WHERE s.booking_id = b.id AND s.status = 'checked_in')`);
+  else if (status === 'checked_out' || status === 'no_show') {
+    vals.push(status);
+    conds.push(`b.status = 'confirmed' AND EXISTS (SELECT 1 FROM stays s WHERE s.booking_id = b.id AND s.status <> 'cancelled')
+                AND NOT EXISTS (SELECT 1 FROM stays s WHERE s.booking_id = b.id AND s.status NOT IN ('cancelled', $${vals.length}))`);
+  } else if (status) { vals.push(status); conds.push(`b.status = $${vals.length}`); }
   if (source) { vals.push(source); conds.push(`b.source = $${vals.length}`); }
   if (from) { vals.push(from); conds.push(`EXISTS (SELECT 1 FROM stays s WHERE s.booking_id = b.id AND s.check_out_date > $${vals.length})`); }
   if (to) { vals.push(to); conds.push(`EXISTS (SELECT 1 FROM stays s WHERE s.booking_id = b.id AND s.check_in_date < $${vals.length})`); }

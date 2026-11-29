@@ -47,7 +47,11 @@ async function dashboardData(req) {
   const [rooms, occ, arrivals, departures, revToday, revMonth, collToday, outstanding, inHouseBal, food, hk, maint, refunds] = await Promise.all([
     one(`SELECT count(*) FILTER (WHERE active)::int AS total, count(*) FILTER (WHERE active AND hk_status = 'out_of_order')::int AS ooo,
                 count(*) FILTER (WHERE active AND hk_status = 'dirty')::int AS dirty FROM rooms WHERE hotel_id = $1`, [h]),
-    one(`SELECT count(*)::int AS n FROM stays WHERE hotel_id = $1 AND status = 'checked_in'`, [h]),
+    // Occupied rooms, and vacant rooms that still need cleaning (cannot be given to a guest yet).
+    one(`SELECT count(*)::int AS n,
+                (SELECT count(*)::int FROM rooms r WHERE r.hotel_id = $1 AND r.active AND r.hk_status IN ('dirty','cleaning')
+                    AND NOT EXISTS (SELECT 1 FROM stays s WHERE s.room_id = r.id AND s.status = 'checked_in')) AS vacant_not_ready
+           FROM stays WHERE hotel_id = $1 AND status = 'checked_in'`, [h]),
     // Arrivals: checked in today (by the actual check-in time) of those expected (checked in today + still waiting, incl. overdue).
     one(`SELECT count(*) FILTER (WHERE status = 'reserved' AND check_in_date <= $2)::int AS pending,
                 count(*) FILTER (WHERE status IN ('checked_in','checked_out') AND (checked_in_at AT TIME ZONE ${tzSql(req)})::date = $2)::int AS done
@@ -92,7 +96,10 @@ async function dashboardData(req) {
   const financial = can(req, 'reports.financial');
   return {
     today,
-    rooms: { total: rooms.total, out_of_order: rooms.ooo, dirty: rooms.dirty, occupied: occ.n, available: Math.max(0, sellable - occ.n),
+    // available = can be given to a guest right now (vacant AND clean); vacant = also counts rooms being cleaned.
+    rooms: { total: rooms.total, out_of_order: rooms.ooo, dirty: rooms.dirty, occupied: occ.n,
+      vacant: Math.max(0, sellable - occ.n), vacant_not_ready: occ.vacant_not_ready,
+      available: Math.max(0, sellable - occ.n - occ.vacant_not_ready),
       occupancy_pct: sellable ? Math.round((occ.n / sellable) * 1000) / 10 : 0 },
     arrivals, departures,
     revenue_today: financial ? revToday : undefined,

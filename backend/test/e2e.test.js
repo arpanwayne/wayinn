@@ -84,8 +84,9 @@ test('full guest journey', async () => {
   assert.equal(res.status, 200, JSON.stringify(res.data));
   assert.equal((await call('GET', `/api/orders/${order.id}`, null, tok.restaurant)).data.status, 'delivered');
   assert.equal((await call('GET', '/api/kitchen/kots', null, tok.kitchen)).data.kots.some((k) => k.order_id === order.id), false);
-  res = await call('POST', `/api/orders/${order.id}/settle`, { mode: 'room' }, tok.restaurant);
-  assert.equal(res.status, 200, JSON.stringify(res.data));
+  // Staff room-service order for a checked-in room is on the room bill at once (no manual Settle → Charge to room)
+  assert.equal(order.settlement, 'room_posted');
+  assert.equal((await call('POST', `/api/orders/${order.id}/settle`, { mode: 'room' }, tok.restaurant)).status, 409);
 
   // Kitchen staff cannot refund or see folios
   res = await call('GET', `/api/folios/${stay.folio_id}`, null, tok.kitchen);
@@ -374,6 +375,24 @@ test('month revenue breakdown adds up, and a reservation is not in "balance pend
   const open = (await call('GET', '/api/folios?status=open', null, tok.owner)).data;
   assert.ok(open.some((f) => f.id === stay.folio_id), 'it is still listed with open bills');
   await call('POST', `/api/bookings/${stay.booking_id}/cancel`, { reason: 'test cleanup' }, tok.owner);
+});
+
+test('dashboard: a dirty vacant room is not counted as available', async () => {
+  const before = (await call('GET', '/api/reports/dashboard', null, tok.owner)).data.rooms;
+  const free = (await pool.query(`SELECT r.id FROM rooms r WHERE r.hotel_id = 1 AND r.active AND r.hk_status = 'ready'
+      AND NOT EXISTS (SELECT 1 FROM stays s WHERE s.room_id = r.id AND s.status = 'checked_in') LIMIT 1`)).rows[0];
+  await pool.query(`UPDATE rooms SET hk_status = 'dirty' WHERE id = $1`, [free.id]);
+  const after = (await call('GET', '/api/reports/dashboard', null, tok.owner)).data.rooms;
+  assert.equal(after.available, before.available - 1);
+  assert.equal(after.vacant_not_ready, before.vacant_not_ready + 1);
+  assert.equal(after.vacant, before.vacant);
+  await pool.query(`UPDATE rooms SET hk_status = 'ready' WHERE id = $1`, [free.id]);
+});
+
+test('bookings list can be filtered by checked out', async () => {
+  const rows = (await call('GET', '/api/bookings?status=checked_out', null, tok.owner)).data;
+  assert.ok(Array.isArray(rows));
+  assert.ok(rows.every((b) => b.display_status === 'checked_out'), JSON.stringify(rows.map((b) => b.display_status)));
 });
 
 test('edit and delete: staff, rooms, room types, menu, tasks, guests', async () => {
