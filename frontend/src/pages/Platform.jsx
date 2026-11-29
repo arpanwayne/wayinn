@@ -89,8 +89,12 @@ export default function Platform() {
   const [detail, setDetail] = useState(null);
   const [del, setDel] = useState(null); // { kind: 'hotel' | 'plan', ...row }
   const [run, busy] = useAction();
+  const [opening, setOpening] = useState(null); // hotel id being loaded, so a slow first click shows it is working
   const openHotel = async (id) => {
-    const h = await api.get(`/platform/hotels/${id}`, P);
+    if (opening) return;
+    setOpening(id);
+    let h;
+    try { h = await api.get(`/platform/hotels/${id}`, P); } finally { setOpening(null); }
     setDetail({ ...h, edit: { name: h.name || '', city: h.city || '', state: h.state || '', phone: h.phone || '', email: h.email || '',
       plan_id: h.plan_id || '', subscription_status: h.subscription_status, trial_ends_at: h.trial_ends_at ? h.trial_ends_at.slice(0, 10) : '' } });
   };
@@ -132,7 +136,7 @@ export default function Platform() {
                   <td><Badge status={h.subscription_status} />{h.subscription_status === 'trial' && h.trial_ends_at && <div className="text-xs text-ink-500">ends {fmtDate(h.trial_ends_at)}</div>}</td>
                   <td className="text-ink-500">{fmtDateTime(h.last_activity)}</td>
                   <td className="whitespace-nowrap text-right">
-                    <button className="btn-ghost btn-sm" onClick={() => run(() => openHotel(h.id))}>Edit</button>
+                    <button type="button" className="btn-ghost btn-sm" disabled={!!opening} onClick={() => run(() => openHotel(h.id))}>{opening === h.id ? 'Opening…' : 'Edit'}</button>
                     <select className="input w-auto py-1 text-xs" value={h.subscription_status} onChange={(e) => run(async () => { await api.patch(`/platform/hotels/${h.id}`, { subscription_status: e.target.value }, P); load(); }, 'Updated')}>
                       {['trial', 'active', 'past_due', 'suspended', 'cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>

@@ -295,6 +295,16 @@ const orderInput = z.object({
   items: z.array(orderItemInput).min(1),
 });
 
+// Kitchen-only logins see what to cook and where, never amounts or guest names.
+const KITCHEN_HIDDEN = ['subtotal_paise', 'discount_paise', 'tax_paise', 'total_paise', 'amount_paise', 'unit_price_paise', 'customer_name', 'customer_phone',
+  'guest_name', 'folio_id', 'settlement', 'discount_reason', 'cancel_reason', 'created_by_name'];
+const kitchenOnly = (req) => !can(req, 'pos.order') && !can(req, 'reports.view');
+function forKitchen(o) {
+  const out = Object.fromEntries(Object.entries(o).filter(([k]) => !KITCHEN_HIDDEN.includes(k)));
+  if (Array.isArray(o.items)) out.items = o.items.map((i) => Object.fromEntries(Object.entries(i).filter(([k]) => !KITCHEN_HIDDEN.includes(k))));
+  return out;
+}
+
 r.get('/orders', requirePerm('pos.order', 'kitchen.view', 'reports.view'), async (req, res) => {
   const { status, active, date } = req.query;
   const vals = [req.hotelId];
@@ -307,13 +317,13 @@ r.get('/orders', requirePerm('pos.order', 'kitchen.view', 'reports.view'), async
             (SELECT json_agg(json_build_object('name', i.name, 'variant', i.variant, 'quantity', i.quantity, 'cancelled', i.cancelled) ORDER BY i.id)
                FROM order_items i WHERE i.order_id = o.id) AS items
        FROM orders o LEFT JOIN rooms r ON r.id = o.room_id WHERE ${conds.join(' AND ')} ORDER BY o.id DESC LIMIT 200`, vals);
-  res.json(rows);
+  res.json(kitchenOnly(req) ? rows.map(forKitchen) : rows);
 });
 
 r.get('/orders/:id', requirePerm('pos.order', 'kitchen.view'), async (req, res) => {
   const o = await loadOrder({ one, many }, req.hotelId, idParam(req.params.id));
   if (!o) throw notFound();
-  res.json(o);
+  res.json(kitchenOnly(req) ? forKitchen(o) : o);
 });
 
 r.post('/orders', requirePerm('pos.order'), async (req, res) => {
@@ -376,7 +386,7 @@ r.patch('/orders/:id/status', requirePerm('pos.order', 'kitchen.view'), async (r
     else if (['ready', 'out_for_delivery'].includes(b.status)) await db.query(`UPDATE kots SET status = 'ready' WHERE order_id = $1 AND status IN ('pending','preparing')`, [id]);
     await audit(req, 'order.status', 'order', id, { from: o.status, to: b.status }, db);
   });
-  res.json(await loadOrder({ one, many }, req.hotelId, id));
+  res.json(((o) => (kitchenOnly(req) ? forKitchen(o) : o))(await loadOrder({ one, many }, req.hotelId, id)));
 });
 
 r.post('/orders/:id/cancel', requirePerm('pos.cancel'), async (req, res) => {

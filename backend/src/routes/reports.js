@@ -330,6 +330,28 @@ r.get('/summary/daily', requirePerm('reports.view'), async (req, res) => {
 // ---------------------------------------------------------------
 // Night audit: post room-night charges for all in-house guests up to today
 // ---------------------------------------------------------------
+// What a run would do right now (dry run, nothing is saved) — shown in the confirm dialog.
+r.get('/night-audit/preview', requirePerm('folio.charge'), async (req, res) => {
+  const today = hotelToday(req.hotel.timezone);
+  const DRY = Symbol('dry-run');
+  let out = null;
+  try {
+    await tx(async (db) => {
+      const stays = await db.many(
+        `SELECT s.*, r.number AS room_number, f.id AS folio_id FROM stays s JOIN rooms r ON r.id = s.room_id JOIN folios f ON f.stay_id = s.id
+          WHERE s.hotel_id = $1 AND s.status = 'checked_in' AND f.status = 'open' ORDER BY r.number`, [req.hotelId]);
+      const rooms = [];
+      for (const s of stays) {
+        const n = await postRoomNights(db, req.hotel, s, s.folio_id, today, req.user.id);
+        if (n) rooms.push({ room: s.room_number, nights: n });
+      }
+      out = { business_date: today, in_house: stays.length, nights_to_post: rooms.reduce((a, x) => a + x.nights, 0), rooms };
+      throw DRY; // roll back: preview only
+    });
+  } catch (e) { if (e !== DRY) throw e; }
+  res.json(out);
+});
+
 r.post('/night-audit', requirePerm('folio.charge'), async (req, res) => {
   const today = hotelToday(req.hotel.timezone);
   const result = await tx(async (db) => {
