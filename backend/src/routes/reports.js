@@ -277,7 +277,7 @@ export async function computeAlerts(req) {
   const anomalies = await many(
     `SELECT a.actor_id, u.name, a.action, count(*)::int AS n, SUM(COALESCE((a.data->>'amount_paise')::bigint,0)) AS amount,
             MAX(COALESCE((a.data->>'percent')::numeric,0)) AS max_pct
-       FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+       FROM audit_logs a LEFT JOIN users u ON a.actor_type = 'staff' AND u.id = a.actor_id
       WHERE a.hotel_id = $1 AND a.created_at > now() - interval '24 hours'
         AND a.action IN ('folio.discount','order.discount','folio.line_voided','payment.voided','payment.refund','order.cancelled','order.complimentary','order.item_complimentary')
       GROUP BY a.actor_id, u.name, a.action`, [h]);

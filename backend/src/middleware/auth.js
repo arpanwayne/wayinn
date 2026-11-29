@@ -36,6 +36,11 @@ export async function requireStaff(req, _res, next) {
   if (['suspended', 'cancelled'].includes(hotel.subscription_status)) {
     throw new HttpError(402, 'This hotel subscription is not active. Please contact Wayne E Solutions.');
   }
+  if (payload.support) {
+    const admin = await one('SELECT id, name, email, active FROM platform_admins WHERE id = $1', [payload.support]);
+    if (!admin?.active) throw unauthorized('Support session ended');
+    req.supportAdmin = admin;
+  }
   req.auth = payload;
   req.user = user;
   req.hotel = hotel;

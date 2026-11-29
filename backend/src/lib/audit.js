@@ -5,6 +5,11 @@ import { query } from '../db.js';
  * Never throws into the caller's flow for non-transactional use.
  */
 export async function audit(req, action, entityType, entityId, data = {}, db = null) {
+  // Wayne E Solutions staff working inside a hotel through "Support login": mark every action so the hotel
+  // can tell it apart from the owner's own work.
+  if (req?.auth?.type === 'staff' && req.auth.support) {
+    data = { ...data, via_support: true, support_admin_id: req.auth.support, support_admin: req.supportAdmin?.name || req.supportAdmin?.email || null };
+  }
   const actorType = req?.auth?.type === 'platform' ? 'platform' : req?.auth?.type === 'guest' ? 'guest' : req?.auth ? 'staff' : 'system';
   const params = [req?.hotelId ?? data.hotel_id ?? null, actorType, req?.auth?.sub ?? null, action, entityType, entityId ?? null,
     JSON.stringify(data), req?.ip ?? null];

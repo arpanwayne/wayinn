@@ -35,7 +35,8 @@ r.post('/auth/login', async (req, res) => {
 });
 
 r.get('/auth/me', requireStaff, async (req, res) => {
-  res.json({ user: publicUser(req.user), hotel: publicHotel(req.hotel), permissions: [...req.perms] });
+  res.json({ user: publicUser(req.user), hotel: publicHotel(req.hotel), permissions: [...req.perms],
+    support: req.supportAdmin ? { name: req.supportAdmin.name || req.supportAdmin.email, expires_at: new Date(req.auth.exp * 1000).toISOString() } : null });
 });
 
 r.post('/auth/change-password', requireStaff, async (req, res) => {

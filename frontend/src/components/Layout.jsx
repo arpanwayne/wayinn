@@ -31,7 +31,7 @@ export function Logo({ light = false }) {
 }
 
 export default function Layout() {
-  const { user, hotel, can, logout } = useAuth();
+  const { user, hotel, can, logout, support } = useAuth();
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
   const items = NAV.filter(([, , perms]) => can(...perms));
@@ -75,6 +75,12 @@ export default function Layout() {
           <button className="btn-ghost btn-sm text-lg" onClick={() => setOpen(true)} aria-label="Menu">☰</button>
           <Logo />
         </header>
+        {support && (
+          <div className="no-print sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 bg-amber-400 px-4 py-2 text-sm font-semibold text-ink-900">
+            <span>Support login: {support.name} (Wayne E Solutions) is working as {user?.name}. Everything done now is marked "support" in the activity log.</span>
+            <button className="btn-sm rounded-lg bg-ink-900 px-3 py-1 text-white" onClick={() => { logout(); window.location.href = '/platform'; }}>End support session</button>
+          </div>
+        )}
         <main className="mx-auto min-w-0 max-w-7xl px-4 py-6 sm:px-6"><Outlet /></main>
       </div>
     </div>

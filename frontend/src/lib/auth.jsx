@@ -25,7 +25,7 @@ export function AuthProvider({ children }) {
   const login = async (loginId, password) => {
     const r = await api.post('/auth/login', { login: loginId, email: loginId, password });
     store.set('wayinn.token', r.token);
-    setState({ loading: false, user: r.user, hotel: r.hotel, permissions: r.permissions });
+    setState({ loading: false, user: r.user, hotel: r.hotel, permissions: r.permissions, support: null });
     return r;
   };
   const loginWithToken = async (token) => { store.set('wayinn.token', token); await refresh(); };

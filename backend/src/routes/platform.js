@@ -194,7 +194,7 @@ r.post('/platform/hotels/:id/support-login', async (req, res) => {
   const id = idParam(req.params.id);
   const owner = await one(`SELECT id FROM users WHERE hotel_id = $1 AND role = 'owner' AND active ORDER BY id LIMIT 1`, [id]);
   if (!owner) throw notFound('No active owner');
-  await audit({ ...req, hotelId: id }, 'platform.support_login', 'hotel', id, { by: req.admin.email });
+  await audit({ ...req, hotelId: id }, 'platform.support_login', 'hotel', id, { by: req.admin.email, by_name: req.admin.name, as_user_id: owner.id });
   res.json({ token: signToken({ type: 'staff', sub: owner.id, hotel_id: id, support: req.admin.id }, '1h') });
 });
 
