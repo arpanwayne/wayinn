@@ -109,11 +109,11 @@ export default function Reports() {
                 <HeroFact label="In-house running bills" value={rupees0(d.in_house_balance.amount_paise)} sub={d.refunds_today.n ? `${d.refunds_today.n} refund(s) today, ${rupees0(d.refunds_today.amount_paise)}` : 'No refunds today'} />
               </div>
             </div>
-          ) : <div className="text-night-100">{plural(d.rooms.available, 'room')} available, {d.rooms.out_of_order} out of order</div>}
+          ) : <div className="text-night-100">{plural(d.rooms.available, 'room')} ready to sell{d.rooms.vacant_not_ready ? ` (+${d.rooms.vacant_not_ready} being cleaned)` : ''}, {d.rooms.out_of_order} out of order</div>}
         </div>
       </div>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Available rooms" value={d.rooms.available} sub={`${d.rooms.out_of_order} out of order`} tone="good" />
+        <Stat label="Available rooms" value={d.rooms.available} sub={[d.rooms.vacant_not_ready ? `+${d.rooms.vacant_not_ready} being cleaned` : null, `${d.rooms.out_of_order} out of order`].filter(Boolean).join(' · ')} tone="good" />
         <Stat label="Arrivals" value={`${d.arrivals.done}/${d.arrivals.done + d.arrivals.pending}`} sub="checked in of expected" />
         <Stat label="Departures" value={`${d.departures.done}/${d.departures.done + d.departures.pending}`} sub="checked out of due" />
         <Stat label="Food orders" value={d.restaurant_today.orders} sub={`${d.restaurant_today.active} in progress, ${d.restaurant_today.cancelled} cancelled`} />

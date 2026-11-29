@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { one, many, tx } from '../db.js';
 import { parse, idParam } from '../lib/validate.js';
-import { requireStaff, requirePerm, assertPerm } from '../middleware/auth.js';
+import { requireStaff, requirePerm, assertPerm, can } from '../middleware/auth.js';
 import { notFound, badRequest, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { removeRow } from '../lib/remove.js';
@@ -229,7 +229,7 @@ export async function activeStayForRoom(db, hotelId, roomId) {
       WHERE s.hotel_id = $1 AND s.room_id = $2 AND s.status = 'checked_in' LIMIT 1`, [hotelId, roomId]);
 }
 
-export async function createOrder(db, { hotel, userId = null, source = 'staff', input }) {
+export async function createOrder(db, { hotel, userId = null, source = 'staff', input, postToRoomAllowed = false }) {
   if (input.order_type === 'room_service' && !input.room_id) throw badRequest('Room is required for room service');
   let stay = null;
   if (input.room_id) {
@@ -254,6 +254,12 @@ export async function createOrder(db, { hotel, userId = null, source = 'staff', 
   // A guest's own order is charged to the room at once: nobody at the front desk has to do anything,
   // and it is on the bill at checkout. Cancelling the order (front desk only) takes the charge off again.
   if (autoAccept && source === 'guest_qr') return postToRoom(db, { hotel, userId }, out, stay);
+  // Staff room-service order for a checked-in room: same thing — on the bill now, not left "Unsettled" until
+  // someone remembers Settle → Charge to room. Only for staff allowed to post to rooms (pos.settle).
+  if (source === 'staff' && input.order_type === 'room_service' && stay && postToRoomAllowed) {
+    const folio = await db.one('SELECT status FROM folios WHERE id = $1', [stay.folio_id]);
+    if (folio?.status === 'open') return postToRoom(db, { hotel, userId }, out, stay);
+  }
   return out;
 }
 
@@ -313,8 +319,8 @@ r.get('/orders/:id', requirePerm('pos.order', 'kitchen.view'), async (req, res) 
 r.post('/orders', requirePerm('pos.order'), async (req, res) => {
   const b = parse(orderInput, req.body);
   const o = await tx(async (db) => {
-    const order = await createOrder(db, { hotel: req.hotel, userId: req.user.id, input: b });
-    await audit(req, 'order.created', 'order', order.id, { order_no: order.order_no, total_paise: order.total_paise }, db);
+    const order = await createOrder(db, { hotel: req.hotel, userId: req.user.id, input: b, postToRoomAllowed: can(req, 'pos.settle') });
+    await audit(req, 'order.created', 'order', order.id, { order_no: order.order_no, total_paise: order.total_paise, posted_to_room: order.settlement === 'room_posted' }, db);
     return order;
   });
   res.status(201).json(await loadOrder({ one, many }, req.hotelId, o.id));
@@ -326,13 +332,23 @@ r.post('/orders/:id/items', requirePerm('pos.order'), async (req, res) => {
   await tx(async (db) => {
     const o = await db.one('SELECT * FROM orders WHERE id = $1 AND hotel_id = $2 FOR UPDATE', [id, req.hotelId]);
     if (!o) throw notFound();
-    if (o.status === 'cancelled' || o.settlement !== 'unsettled') throw conflict('Order is closed; start a new order');
+    if (o.status === 'cancelled' || !['unsettled', 'room_posted'].includes(o.settlement)) throw conflict('Order is closed; start a new order');
+    if (o.settlement === 'room_posted') {
+      const f = await db.one('SELECT status FROM folios WHERE id = $1', [o.folio_id]);
+      if (f?.status !== 'open') throw conflict('The room bill is already invoiced; start a new order');
+    }
     await insertItems(db, req.hotelId, id, await priceItems(db, req.hotel, b.items));
     if (o.status !== 'received') {
       await generateKots(db, req.hotelId, id);
       if (['ready', 'delivered', 'out_for_delivery'].includes(o.status)) await db.query(`UPDATE orders SET status = 'preparing', status_changed_at = now() WHERE id = $1`, [id]);
     }
-    await recalcOrder(db, id);
+    const updated = await recalcOrder(db, id);
+    if (o.settlement === 'room_posted') {
+      // Already on the room bill: re-post the whole order so the bill matches it.
+      await db.query(`UPDATE folio_lines SET voided_at = now(), voided_by = $1, void_reason = 'Items added to order'
+                       WHERE source_type = 'order' AND source_id = $2 AND voided_at IS NULL`, [req.user.id, id]);
+      await postOrderLines(db, { hotel: req.hotel, userId: req.user.id }, updated, o.folio_id);
+    }
     await audit(req, 'order.items_added', 'order', id, { count: b.items.length }, db);
   });
   res.json(await loadOrder({ one, many }, req.hotelId, id));

@@ -17,7 +17,7 @@ export default function Bookings() {
       <form className="mb-4 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); setQuery(q); }}>
         <input className="input max-w-xs" placeholder="Search name, phone or booking ref" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="input w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
-          <option value="">All statuses</option><option value="requested">Requested</option><option value="confirmed">Confirmed</option><option value="cancelled">Cancelled</option>
+          <option value="">All statuses</option><option value="requested">Requested</option><option value="confirmed">Confirmed</option><option value="checked_in">In house</option><option value="checked_out">Checked out</option><option value="no_show">No-show</option><option value="cancelled">Cancelled</option>
         </select>
         <button className="btn-secondary">Search</button>
       </form>

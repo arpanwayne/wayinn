@@ -90,8 +90,10 @@ export default function BookingDetail() {
   const loc = useLocation();
   const nav = useNavigate();
   const { can } = useAuth();
-  const { data: b, reload, error } = useApi(`/bookings/${id}`);
+  const { data: b, reload: reloadBooking, error } = useApi(`/bookings/${id}`);
   const history = useApi(can('audit.view') ? `/hotel/audit?entity_type=booking&entity_id=${id}` : null, { skip: !can('audit.view') });
+  // Check-in, checkout, cancel… also add a History line, so refresh both.
+  const reload = () => { reloadBooking(); history.reload?.(); };
   const [run] = useAction();
   const [checkIn, setCheckIn] = useState(null);
   const [checkOut, setCheckOut] = useState(null);
