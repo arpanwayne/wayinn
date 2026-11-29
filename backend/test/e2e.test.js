@@ -281,6 +281,35 @@ test('platform onboarding and plan limits', async () => {
 });
 
 
+test('hotel without website or email: owner signs up and logs in with a mobile number', async () => {
+  const p = (await call('POST', '/api/platform/auth/login', { email: 'admin@wayinn.app', password: 'Wayinn@123' })).data;
+  const slug = `nomail-${Date.now()}`;
+  const mobile = `9${String(Date.now()).slice(-9)}`;
+  let res = await call('POST', '/api/platform/hotels', {
+    name: 'No Mail Inn', slug, email: '', phone: '',
+    owner: { name: 'N Owner', email: '', phone: `+91 ${mobile}`, password: 'Password1' },
+  }, p.token);
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  assert.equal(res.data.owner.email, null);
+  assert.equal(res.data.hotel.email, null);
+  res = await call('POST', '/api/auth/login', { login: mobile, password: 'Password1' });
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const ownerTok = res.data.token;
+  // Same number cannot become a second email-less login
+  res = await call('POST', '/api/staff', { name: 'Dup', phone: mobile, password: 'Password1', role: 'front_desk' }, ownerTok);
+  assert.equal(res.status, 409);
+  // Staff without email, own number
+  const staffMobile = `8${String(Date.now()).slice(-9)}`;
+  res = await call('POST', '/api/staff', { name: 'Desk NoMail', phone: staffMobile, password: 'Password1', role: 'front_desk' }, ownerTok);
+  assert.equal(res.status, 201, JSON.stringify(res.data));
+  assert.equal((await call('POST', '/api/auth/login', { login: staffMobile, password: 'Password1' })).status, 200);
+  // Neither email nor phone → refused
+  res = await call('POST', '/api/staff', { name: 'Nobody', password: 'Password1', role: 'front_desk' }, ownerTok);
+  assert.equal(res.status, 400);
+  // Old app sends {email} — still works
+  assert.equal((await call('POST', '/api/auth/login', { email: 'owner@demo-hotel.in', password: 'Wayinn@123' })).status, 200);
+});
+
 test('GST state code follows the GSTIN', async () => {
   let res = await call('PUT', '/api/hotel', { gstin: '03ABCDE1234F1Z5', state_code: '' }, tok.owner);
   assert.equal(res.status, 200, JSON.stringify(res.data));

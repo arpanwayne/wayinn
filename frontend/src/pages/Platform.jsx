@@ -154,7 +154,8 @@ export default function Platform() {
 
       <Modal open={!!form} onClose={() => setForm(null)} title="Onboard a hotel" wide
         footer={<><button className="btn-secondary" onClick={() => setForm(null)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={() => run(async () => {
-          await api.post('/platform/hotels', { ...form, plan_id: form.plan_id ? Number(form.plan_id) : undefined, trial_days: Number(form.trial_days),
+          if (!form.owner.email.trim() && form.owner.phone.replace(/\D/g, '').length < 10) throw new Error('Give the owner a mobile number or an email — one of them is the login');
+          await api.post('/platform/hotels', { ...form, owner: { ...form.owner, email: form.owner.email.trim() || null, phone: form.owner.phone.trim() || null }, plan_id: form.plan_id ? Number(form.plan_id) : undefined, trial_days: Number(form.trial_days),
             ...Object.fromEntries(['city', 'phone', 'email', 'gstin'].map((k) => [k, form[k] || undefined])) }, P);
           setForm(null); load();
         }, 'Hotel onboarded')}>Create hotel</button></>}>
@@ -163,13 +164,14 @@ export default function Platform() {
           <Field label="URL slug" hint="Used for the booking page"><input className="input" value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value })} /></Field>
           <Field label="City"><input className="input" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></Field>
           <Field label="Phone"><input className="input" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
-          <Field label="Email"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+          <Field label="Email (optional)"><input className="input" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
           <Field label="GSTIN"><input className="input" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })} /></Field>
           <Field label="Plan"><select className="input" value={form.plan_id} onChange={(e) => setForm({ ...form, plan_id: e.target.value })}>{plans.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
           <Field label="Trial days"><input type="number" className="input" value={form.trial_days} onChange={(e) => setForm({ ...form, trial_days: e.target.value })} /></Field>
           <div className="sm:col-span-3"><div className="label mt-2">Owner account</div></div>
           <Field label="Owner name"><input className="input" value={form.owner.name} onChange={(e) => setForm({ ...form, owner: { ...form.owner, name: e.target.value } })} /></Field>
-          <Field label="Owner email (login)"><input className="input" value={form.owner.email} onChange={(e) => setForm({ ...form, owner: { ...form.owner, email: e.target.value } })} /></Field>
+          <Field label="Owner mobile" hint="Owner can sign in with this number"><input className="input" type="tel" inputMode="tel" value={form.owner.phone} onChange={(e) => setForm({ ...form, owner: { ...form.owner, phone: e.target.value } })} /></Field>
+          <Field label="Owner email (optional)"><input className="input" value={form.owner.email} onChange={(e) => setForm({ ...form, owner: { ...form.owner, email: e.target.value } })} /></Field>
           <Field label="Temporary password"><input className="input" value={form.owner.password} onChange={(e) => setForm({ ...form, owner: { ...form.owner, password: e.target.value } })} /></Field>
         </div>}
       </Modal>
@@ -219,7 +221,7 @@ export default function Platform() {
             <Field label="City"><input className="input" value={detail.edit.city} onChange={(e) => setE({ city: e.target.value })} /></Field>
             <Field label="State"><input className="input" value={detail.edit.state} onChange={(e) => setE({ state: e.target.value })} /></Field>
             <Field label="Phone"><input className="input" value={detail.edit.phone} onChange={(e) => setE({ phone: e.target.value })} /></Field>
-            <Field label="Email"><input className="input" value={detail.edit.email} onChange={(e) => setE({ email: e.target.value })} /></Field>
+            <Field label="Email (optional)"><input className="input" value={detail.edit.email} onChange={(e) => setE({ email: e.target.value })} /></Field>
             <Field label="Plan"><select className="input" value={detail.edit.plan_id} onChange={(e) => setE({ plan_id: e.target.value })}>
               <option value="">No plan</option>{plans.map((p) => <option key={p.id} value={p.id}>{p.name}{p.active ? '' : ' (not offered)'}</option>)}</select></Field>
             <Field label="Status"><select className="input" value={detail.edit.subscription_status} onChange={(e) => setE({ subscription_status: e.target.value })}>

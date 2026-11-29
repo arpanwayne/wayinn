@@ -39,8 +39,8 @@ export default function Login() {
             <h1 className="text-3xl">Sign in</h1>
             <p className="text-sm text-ink-500">Use the account your hotel admin created for you.</p>
           </div>
-          <label className="block"><span className="label">Email</span>
-            <input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <label className="block"><span className="label">Email or mobile number</span>
+            <input className="input" type="text" inputMode="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
           </label>
           <label className="block"><span className="label">Password</span>
             <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
