@@ -7,7 +7,7 @@ import { parse } from '../lib/validate.js';
 import { requireStaff, requirePerm } from '../middleware/auth.js';
 import { notFound, badRequest, HttpError } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
-import { config } from '../config.js';
+import { publicUrl } from '../config.js';
 import { DATE_RE, addDays, hotelToday } from '../lib/dates.js';
 import { safeEqual } from '../lib/integrations.js';
 import { rateGuardAddon } from '../lib/rateguard/engine.js';
@@ -15,8 +15,8 @@ import { hotelListXml, rateAmountXml, availXml, invCountXml, toRanges } from '..
 import { loadGoogle, canPush, partnerKey, desiredState, syncHotel, sendPropertyData, propertyDataFor } from '../lib/google/sync.js';
 
 const r = Router();
-const appUrl = () => config.publicAppUrl.replace(/\/$/, '');
-const apiUrl = () => `${appUrl()}/api`;
+const appUrl = () => publicUrl();
+const apiUrl = () => publicUrl('/api');
 
 /** Landing page template to enter in Hotel Center → Landing pages. */
 export const landingTemplate = () =>

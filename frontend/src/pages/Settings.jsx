@@ -271,7 +271,9 @@ function QrSheet() {
     Promise.all(data.map(async (r) => [r.id, await QRCode.toDataURL(r.portal_url, { margin: 1, width: 240 })])).then((x) => setImgs(Object.fromEntries(x)));
   }, [data]);
   if (!data) return <Loading />;
-  const bookUrl = `${location.origin}/book/${hotel.slug}`;
+  // Same public domain the server uses for the QR codes (never the address this browser happens to be on).
+  const origin = data[0]?.portal_url ? new URL(data[0].portal_url).origin : location.origin;
+  const bookUrl = `${origin}/book/${hotel.slug}`;
   return (
     <div>
       <div className="no-print mb-4 flex flex-wrap items-center gap-3">

@@ -9,7 +9,7 @@ import { audit } from '../lib/audit.js';
 import { badRequest } from '../lib/errors.js';
 import { loadIntegrations, integrationStatus, randomToken, sha256 } from '../lib/integrations.js';
 import { query } from '../db.js';
-import { config } from '../config.js';
+import { publicUrl } from '../config.js';
 
 const r = Router();
 r.use('/hotel', requireStaff);
@@ -97,7 +97,7 @@ r.put('/hotel', requirePerm('hotel.settings'), async (req, res) => {
 r.get('/hotel/integrations', requirePerm('hotel.settings'), async (req, res) => {
   const i = await loadIntegrations(req.hotelId);
   const types = await many('SELECT id, name FROM room_types WHERE hotel_id = $1 AND active ORDER BY base_rate_paise', [req.hotelId]);
-  const apiBase = `${config.publicAppUrl.replace(/\/$/, '')}/api`;
+  const apiBase = publicUrl('/api');
   res.json({
     ...integrationStatus(i),
     channel_api_base: `${apiBase}/channel/v1`,

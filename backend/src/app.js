@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
-import { config } from './config.js';
+import { config, publicUrlProblems } from './config.js';
 import { errorHandler } from './middleware/error.js';
 import { pool } from './db.js';
 
@@ -36,7 +36,7 @@ export function createApp() {
 
   app.get('/api/health', async (_req, res) => {
     await pool.query('SELECT 1');
-    res.json({ ok: true, service: 'wayinn-api', time: new Date().toISOString() });
+    res.json({ ok: true, service: 'wayinn-api', time: new Date().toISOString(), public_url: config.publicAppUrl, public_url_problems: publicUrlProblems() });
   });
 
   app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 30 }));
