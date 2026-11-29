@@ -11,7 +11,7 @@ import { audit } from '../lib/audit.js';
 import { loadIntegrations, maskedIntegrations, saveIntegrations, whatsappReady } from '../lib/integrations.js';
 import { sendWhatsAppHello } from '../lib/providers.js';
 import { normalizePhone } from '../lib/messages.js';
-import { config } from '../config.js';
+import { publicUrl, publicUrlProblems } from '../config.js';
 import { loadGoogle } from '../lib/google/sync.js';
 import { landingTemplate } from './google.js';
 
@@ -143,8 +143,10 @@ r.patch('/platform/hotels/:id/addons', async (req, res) => {
 // the hotel from draft → testing (Google's pre-launch checks) → live, or pause it.
 r.get('/platform/google', async (_req, res) => {
   const token = process.env.GOOGLE_FEED_TOKEN;
-  const base = config.publicAppUrl.replace(/\/$/, '');
+  const base = publicUrl();
   res.json({
+    public_url: publicUrl(),
+    public_url_problems: publicUrlProblems(),
     partner_key_set: !!process.env.GOOGLE_HOTEL_PARTNER_KEY,
     hotel_list_feed: token ? `${base}/api/google/hotel-list.xml?token=${token}` : null,
     landing_template: landingTemplate(),
@@ -197,8 +199,8 @@ r.get('/platform/hotels/:id/integrations', async (req, res) => {
   const id = idParam(req.params.id);
   if (!(await one('SELECT id FROM hotels WHERE id = $1', [id]))) throw notFound();
   res.json({ ...maskedIntegrations(await loadIntegrations(id)),
-    razorpay_webhook_url: `${config.publicAppUrl.replace(/\/$/, '')}/api/webhooks/razorpay/${id}`,
-    whatsapp_webhook_url: `${config.publicAppUrl.replace(/\/$/, '')}/api/webhooks/whatsapp/${id}` });
+    razorpay_webhook_url: publicUrl(`/api/webhooks/razorpay/${id}`),
+    whatsapp_webhook_url: publicUrl(`/api/webhooks/whatsapp/${id}`) });
 });
 const opt = z.string().trim().max(500).nullable().optional();
 r.put('/platform/hotels/:id/integrations', async (req, res) => {

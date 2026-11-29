@@ -38,6 +38,13 @@ function RateGuardAdmin() {
   if (!d) return <Loading />;
   return (
     <div className="space-y-4">
+      {d.public_url_problems?.length > 0 && (
+        <div className="card border-red-300 bg-red-50 p-4 text-sm text-red-700">
+          <b>Public URL is wrong: {d.public_url}</b>
+          <ul className="ml-5 list-disc">{d.public_url_problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          Set PUBLIC_APP_URL in backend/.env and restart the API. Do not print room QR codes until this is fixed.
+        </div>
+      )}
       <div className="card grid gap-2 p-4 text-sm sm:grid-cols-2">
         <div>Google partner key (GOOGLE_HOTEL_PARTNER_KEY): <Badge status={d.partner_key_set ? 'active' : 'cancelled'}>{d.partner_key_set ? 'Set' : 'Not set'}</Badge></div>
         <div>SerpApi key (SERPAPI_KEY): <Badge status={d.serpapi_key_set ? 'active' : 'cancelled'}>{d.serpapi_key_set ? 'Set' : 'Not set'}</Badge></div>

@@ -7,7 +7,7 @@ import { notFound, badRequest, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { roomBoard } from '../lib/rooms.js';
 import { hotelToday } from '../lib/dates.js';
-import { config } from '../config.js';
+import { publicUrl } from '../config.js';
 import { removeRow } from '../lib/remove.js';
 
 const r = Router();
@@ -173,12 +173,12 @@ r.post('/rooms/:id/regenerate-qr', requirePerm('rooms.manage'), async (req, res)
   const row = await one(`UPDATE rooms SET qr_token = encode(gen_random_bytes(16),'hex') WHERE id = $1 AND hotel_id = $2 RETURNING id, number, qr_token`, [id, req.hotelId]);
   if (!row) throw notFound();
   await audit(req, 'room.qr_regenerated', 'room', id);
-  res.json({ ...row, portal_url: `${config.publicAppUrl}/g/${row.qr_token}` });
+  res.json({ ...row, portal_url: publicUrl(`/g/${row.qr_token}`) });
 });
 
 r.get('/rooms/qr-sheet', requirePerm('rooms.manage'), async (req, res) => {
   const rows = await many(`SELECT id, number, qr_token FROM rooms WHERE hotel_id = $1 AND active ORDER BY number`, [req.hotelId]);
-  res.json(rows.map((x) => ({ ...x, portal_url: `${config.publicAppUrl}/g/${x.qr_token}` })));
+  res.json(rows.map((x) => ({ ...x, portal_url: publicUrl(`/g/${x.qr_token}`) })));
 });
 
 export default r;
