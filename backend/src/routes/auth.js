@@ -7,9 +7,13 @@ import { unauthorized, badRequest } from '../lib/errors.js';
 import { signToken, requireStaff, requirePlatform } from '../middleware/auth.js';
 import { effectivePermissions } from '../lib/permissions.js';
 import { audit } from '../lib/audit.js';
+import { findLoginUser } from '../lib/login.js';
 
 const r = Router();
 const loginSchema = z.object({ email: z.string().trim().toLowerCase().min(3), password: z.string().min(1) });
+// Staff login: `login` (email or mobile number); `email` still accepted from older app versions.
+const staffLoginSchema = z.object({ login: z.string().trim().min(3).optional(), email: z.string().trim().min(3).optional(), password: z.string().min(1) })
+  .refine((b) => b.login || b.email, { message: 'Enter your email or mobile number', path: ['login'] });
 
 const publicUser = (u) => ({ id: u.id, name: u.name, email: u.email, phone: u.phone, role: u.role, hotel_id: u.hotel_id });
 const publicHotel = (h) => ({
@@ -18,9 +22,9 @@ const publicHotel = (h) => ({
 });
 
 r.post('/auth/login', async (req, res) => {
-  const { email, password } = parse(loginSchema, req.body);
-  const user = await one('SELECT * FROM users WHERE lower(email) = $1', [email]);
-  if (!user || !user.active || !(await bcrypt.compare(password, user.password_hash))) throw unauthorized('Invalid email or password');
+  const b = parse(staffLoginSchema, req.body);
+  const user = await findLoginUser(b.login || b.email);
+  if (!user || !user.active || !(await bcrypt.compare(b.password, user.password_hash))) throw unauthorized('Invalid email/mobile or password');
   const hotel = await one('SELECT * FROM hotels WHERE id = $1', [user.hotel_id]);
   await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
   await audit({ hotelId: user.hotel_id, auth: { type: 'staff', sub: user.id }, ip: req.ip }, 'auth.login', 'user', user.id);

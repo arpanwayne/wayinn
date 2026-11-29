@@ -46,7 +46,7 @@ function HotelProfile() {
               : GST_STATES[f.state_code] ? `${GST_STATES[f.state_code]} · decides CGST+SGST vs IGST` : 'First 2 digits of the GSTIN'}
           </div></Field>
         <Field label="Phone"><input className="input" value={f.phone || ''} onChange={(e) => set({ phone: e.target.value })} /></Field>
-        <Field label="Email"><input className="input" value={f.email || ''} onChange={(e) => set({ email: e.target.value })} /></Field>
+        <Field label="Email (optional)"><input className="input" value={f.email || ''} onChange={(e) => set({ email: e.target.value })} /></Field>
         <Field label="Check-in time"><input type="time" className="input" value={f.checkin_time.slice(0, 5)} onChange={(e) => set({ checkin_time: e.target.value })} /></Field>
         <Field label="Check-out time"><input type="time" className="input" value={f.checkout_time.slice(0, 5)} onChange={(e) => set({ checkout_time: e.target.value })} /></Field>
         <Field label="Invoice prefix"><input className="input" maxLength={6} value={f.invoice_prefix} onChange={(e) => set({ invoice_prefix: e.target.value })} /></Field>

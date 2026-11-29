@@ -29,7 +29,10 @@ export default function Staff() {
     const body = { name: form.name, phone: form.phone || null, role: form.role, extra_permissions: form.extra_permissions, revoked_permissions: form.revoked_permissions,
       ...(form.password && (!form.id || form.resetPassword) ? { password: form.password } : {}) };
     if (form.id) await api.patch(`/staff/${form.id}`, { ...body, active: form.active });
-    else await api.post('/staff', { ...body, email: form.email, password: form.password });
+    else {
+      if (!form.email?.trim() && (form.phone || '').replace(/\D/g, '').length < 10) throw new Error('Give an email or a 10-digit mobile number — one of them is the login');
+      await api.post('/staff', { ...body, email: form.email?.trim() || null, password: form.password });
+    }
     setForm(null); reload();
   }, 'Staff saved');
   return (
@@ -40,7 +43,7 @@ export default function Staff() {
           <thead><tr><th>Name</th><th>Role</th><th>Last login</th><th>Status</th><th /></tr></thead>
           <tbody>{data.map((s) => (
             <tr key={s.id} className={s.active ? '' : 'opacity-50'}>
-              <td className="font-semibold">{s.name}<div className="text-xs font-normal text-ink-500">{s.email} {s.phone && `· ${s.phone}`}</div></td>
+              <td className="font-semibold">{s.name}<div className="text-xs font-normal text-ink-500">{[s.email, s.phone].filter(Boolean).join(' · ')}</div></td>
               <td>{label(s.role)}{(s.extra_permissions.length > 0 || s.revoked_permissions.length > 0) && <span className="ml-1 text-xs text-amber-600">custom</span>}</td>
               <td className="text-ink-500">{fmtDateTime(s.last_login_at)}</td>
               <td><Badge status={s.active ? 'active' : 'cancelled'}>{s.active ? 'Active' : 'Inactive'}</Badge></td>
@@ -57,7 +60,7 @@ export default function Staff() {
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Name"><input className="input" name="staff-name" autoComplete="off" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-              <Field label="Email (login)"><input className="input" type="email" name="staff-login-email" autoComplete="off" disabled={!!form.id} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
+              <Field label="Email (optional)" hint="They can sign in with this email or their mobile number"><input className="input" type="email" name="staff-login-email" autoComplete="off" disabled={!!form.id} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
               <Field label="Phone"><input className="input" type="tel" name="staff-phone" autoComplete="off" inputMode="tel" value={form.phone || ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
               <Field label="Role"><select className="input" value={form.role} disabled={form.id === user.id} onChange={(e) => setForm({ ...form, role: e.target.value, extra_permissions: [], revoked_permissions: [] })}>
                 {ROLES.filter((r) => r !== 'owner' || user.role === 'owner').map((r) => <option key={r} value={r}>{label(r)}</option>)}</select></Field>

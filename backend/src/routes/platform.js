@@ -14,6 +14,7 @@ import { normalizePhone } from '../lib/messages.js';
 import { publicUrl, publicUrlProblems } from '../config.js';
 import { loadGoogle } from '../lib/google/sync.js';
 import { landingTemplate } from './google.js';
+import { checkNewLogin } from '../lib/login.js';
 
 const r = Router();
 r.use('/platform', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requirePlatform(req, res, next)));
@@ -85,17 +86,20 @@ r.post('/platform/hotels', async (req, res) => {
     name: z.string().min(2), slug: z.string().regex(/^[a-z0-9-]{3,40}$/, 'lowercase letters, numbers and dashes'),
     city: z.string().optional(), state: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
     gstin: z.string().optional(), plan_id: z.number().int().optional(), trial_days: z.number().int().min(0).max(90).default(14),
-    owner: z.object({ name: z.string().min(2), email: z.string().trim().toLowerCase(), phone: z.string().optional(), password: z.string().min(8) }),
+    // Hotel email and the owner's login email are optional: the owner can sign in with a mobile number instead.
+    owner: z.object({ name: z.string().min(2), email: z.string().trim().toLowerCase().optional().nullable(), phone: z.string().trim().optional().nullable(), password: z.string().min(8) }),
   }), req.body);
+  for (const k of ['city', 'state', 'phone', 'email', 'gstin']) if (typeof b[k] === 'string' && !b[k].trim()) b[k] = undefined;
   const out = await tx(async (db) => {
+    const login = await checkNewLogin(b.owner, db);
     const h = await db.one(
       `INSERT INTO hotels (name, slug, city, state, phone, email, gstin, state_code, plan_id, subscription_status, trial_ends_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'trial', now() + ($10 || ' days')::interval) RETURNING *`,
       [b.name, b.slug, b.city ?? null, b.state ?? null, b.phone ?? null, b.email ?? null, b.gstin ?? null,
         b.gstin && /^\d{2}/.test(b.gstin) ? b.gstin.slice(0, 2) : null, b.plan_id ?? null, b.trial_days]);
     const owner = await db.one(
-      `INSERT INTO users (hotel_id, name, email, phone, password_hash, role) VALUES ($1,$2,$3,$4,$5,'owner') RETURNING id, name, email`,
-      [h.id, b.owner.name, b.owner.email, b.owner.phone ?? null, await bcrypt.hash(b.owner.password, 10)]);
+      `INSERT INTO users (hotel_id, name, email, phone, password_hash, role) VALUES ($1,$2,$3,$4,$5,'owner') RETURNING id, name, email, phone`,
+      [h.id, b.owner.name, login.email, login.phone, await bcrypt.hash(b.owner.password, 10)]);
     await db.query(`INSERT INTO stations (hotel_id, name) VALUES ($1,'Kitchen')`, [h.id]);
     await audit({ ...req, hotelId: h.id }, 'platform.hotel_onboarded', 'hotel', h.id, { by: req.admin.email }, db);
     return { hotel: h, owner };

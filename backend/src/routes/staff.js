@@ -7,6 +7,7 @@ import { requireStaff, requirePerm } from '../middleware/auth.js';
 import { ROLES, PERMISSIONS, effectivePermissions } from '../lib/permissions.js';
 import { forbidden, notFound, badRequest } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
+import { checkNewLogin } from '../lib/login.js';
 import { removeRow } from '../lib/remove.js';
 
 const r = Router();
@@ -22,10 +23,11 @@ r.get('/staff', async (req, res) => {
 
 r.post('/staff', async (req, res) => {
   const b = parse(z.object({
-    name: z.string().min(2), email: z.string().trim().toLowerCase().min(3), phone: z.string().optional(),
+    name: z.string().min(2), email: z.string().trim().toLowerCase().optional().nullable(), phone: z.string().trim().optional().nullable(),
     password: z.string().min(8), role: z.enum(ROLES),
     extra_permissions: permList.default([]), revoked_permissions: permList.default([]),
   }), req.body);
+  const login = await checkNewLogin({ email: b.email || null, phone: b.phone || null });
   if (b.role === 'owner' && req.user.role !== 'owner') throw forbidden('Only an owner can create another owner');
   const plan = req.hotel.plan_id ? await one('SELECT max_staff FROM plans WHERE id = $1', [req.hotel.plan_id]) : null;
   if (plan?.max_staff) {
@@ -35,7 +37,7 @@ r.post('/staff', async (req, res) => {
   const u = await one(
     `INSERT INTO users (hotel_id, name, email, phone, password_hash, role, extra_permissions, revoked_permissions)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${cols}`,
-    [req.hotelId, b.name, b.email, b.phone || null, await bcrypt.hash(b.password, 10), b.role, b.extra_permissions, b.revoked_permissions]);
+    [req.hotelId, b.name, login.email, login.phone, await bcrypt.hash(b.password, 10), b.role, b.extra_permissions, b.revoked_permissions]);
   await audit(req, 'staff.created', 'user', u.id, { role: u.role, email: u.email });
   res.status(201).json(u);
 });
@@ -50,6 +52,7 @@ r.patch('/staff/:id', async (req, res) => {
     extra_permissions: permList.optional(), revoked_permissions: permList.optional(),
   }), req.body);
   if ((existing.role === 'owner' || b.role === 'owner') && req.user.role !== 'owner') throw forbidden('Only an owner can change owner accounts');
+  if (!existing.email && b.phone !== undefined && !b.phone) throw badRequest('This person signs in with their mobile number, so it cannot be removed');
   if (id === req.user.id && (b.active === false || (b.role && b.role !== existing.role))) throw badRequest('You cannot deactivate or change your own role');
   const sets = []; const vals = [];
   for (const k of ['name', 'phone', 'role', 'active', 'extra_permissions', 'revoked_permissions']) {

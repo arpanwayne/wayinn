@@ -22,8 +22,8 @@ export function AuthProvider({ children }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  const login = async (email, password) => {
-    const r = await api.post('/auth/login', { email, password });
+  const login = async (loginId, password) => {
+    const r = await api.post('/auth/login', { login: loginId, email: loginId, password });
     store.set('wayinn.token', r.token);
     setState({ loading: false, user: r.user, hotel: r.hotel, permissions: r.permissions });
     return r;
