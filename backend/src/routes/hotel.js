@@ -176,8 +176,13 @@ r.get('/hotel/audit', requirePerm('audit.view'), async (req, res) => {
   }
   vals.push(Math.min(Number(limit) || 200, 1000));
   res.json(await many(
-    `SELECT a.*, u.name AS actor_name FROM audit_logs a
+    `SELECT a.*, COALESCE((a.data->>'via_support')::boolean, false) AS via_support,
+            CASE WHEN a.actor_type = 'platform' THEN 'Wayne E Solutions: ' || COALESCE(pa.name, pa.email, a.data->>'by')
+                 WHEN a.data->>'via_support' = 'true' THEN u.name || ' (support: ' || COALESCE(a.data->>'support_admin', 'Wayne E Solutions') || ')'
+                 ELSE u.name END AS actor_name
+       FROM audit_logs a
        LEFT JOIN users u ON a.actor_type = 'staff' AND u.id = a.actor_id
+       LEFT JOIN platform_admins pa ON a.actor_type = 'platform' AND pa.id = a.actor_id
       WHERE ${where} ORDER BY a.created_at DESC LIMIT $${vals.length}`, vals));
 });
 

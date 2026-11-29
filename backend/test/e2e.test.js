@@ -292,6 +292,22 @@ test('GST state code follows the GSTIN', async () => {
   assert.equal(res.data.state_code, '03');
 });
 
+test('support login: actions are marked as support, not as the owner alone', async () => {
+  const p = (await call('POST', '/api/platform/auth/login', { email: 'admin@wayinn.app', password: 'Wayinn@123' })).data;
+  const sup = (await call('POST', '/api/platform/hotels/1/support-login', {}, p.token)).data.token;
+  const me = (await call('GET', '/api/auth/me', null, sup)).data;
+  assert.ok(me.support?.name, 'support banner info');
+  assert.equal((await call('GET', '/api/auth/me', null, tok.owner)).data.support, null);
+  const res = await call('PUT', '/api/hotel', { phone: '9876500000' }, sup);
+  assert.equal(res.status, 200, JSON.stringify(res.data));
+  const log = (await call('GET', '/api/hotel/audit?limit=20', null, tok.owner)).data;
+  const upd = log.find((a) => a.action === 'hotel.settings_updated');
+  assert.equal(upd.via_support, true);
+  assert.match(upd.actor_name, /\(support: /);
+  const entry = log.find((a) => a.action === 'platform.support_login');
+  assert.ok(entry.actor_name, 'support_login entry names the admin');
+});
+
 test('dashboard revenue: breakdown adds up and ignores guests not yet checked in', async () => {
   const before = (await call('GET', '/api/reports/dashboard', null, tok.owner)).data.revenue_today;
   const t = before;
