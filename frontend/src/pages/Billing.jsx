@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../lib/hooks.js';
 import { rupees, fmtDate, label } from '../lib/format.js';
 import { PageHeader, Badge, Loading, Empty, Tabs } from '../components/ui.jsx';
 
 export default function Billing() {
+  const nav = useNavigate();
   const [tab, setTab] = useState('outstanding');
   const path = tab === 'outstanding' ? '/folios?outstanding=1' : tab === 'open' ? '/folios?status=open' : '/folios?status=closed';
   const { data, loading } = useApi(path);
@@ -18,7 +19,7 @@ export default function Billing() {
             <thead><tr><th>Bill</th><th>Guest / customer</th><th>Room</th><th>Status</th><th className="text-right">Balance</th></tr></thead>
             <tbody>
               {data.map((f) => (
-                <tr key={f.id} className="hover:bg-ink-50">
+                <tr key={f.id} className="cursor-pointer hover:bg-ink-50" onClick={(e) => { if (!e.target.closest('a,button')) nav(`/folios/${f.id}`); }}>
                   <td><Link to={`/folios/${f.id}`} className="link">{f.invoice_no || `#${f.id}`}</Link><div className="text-xs text-ink-500">{label(f.kind)} · {fmtDate(f.created_at)}</div></td>
                   <td>{f.guest_name || '—'}<div className="text-xs text-ink-500">{f.booking_ref}</div></td>
                   <td>{f.room_number || '—'}</td>

@@ -2,7 +2,7 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { useAuth } from '../lib/auth.jsx';
 
-const NAV = [
+export const NAV = [
   ['/', 'Front desk', ['bookings.view'], '◧'],
   ['/calendar', 'Calendar', ['bookings.view'], '▦'],
   ['/bookings', 'Bookings', ['bookings.view'], '☰'],

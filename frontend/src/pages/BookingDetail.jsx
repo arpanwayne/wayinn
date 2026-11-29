@@ -135,7 +135,7 @@ export default function BookingDetail() {
                 <td className="whitespace-nowrap tabular-nums">
                   {s.folio_totals && <BillCell stay={s} t={s.folio_totals} />}
                 </td>
-                <td><Badge status={s.status} /></td>
+                <td><Badge status={s.status} />{s.status === 'checked_in' && s.portal_pin && <div className="mt-1 whitespace-nowrap text-xs text-ink-500" title="Guest types this on the room QR page to see their bill">QR bill PIN: <b className="num tracking-widest text-ink-800">{s.portal_pin}</b></div>}</td>
                 <td className="whitespace-nowrap text-right">
                   <div className="flex justify-end gap-1">
                     {s.status === 'reserved' && can('bookings.checkin') && s.check_in_date <= today && <button className="btn-primary btn-sm" onClick={() => setCheckIn(s)}>Check in</button>}

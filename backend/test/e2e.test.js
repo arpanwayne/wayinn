@@ -413,6 +413,21 @@ test('edit and delete: staff, rooms, room types, menu, tasks, guests', async () 
   await call('POST', `/api/bookings/${dupBooking.id}/cancel`, { reason: 'test cleanup' }, tok.owner);
 });
 
+test('kitchen login: no amounts, guest names or room board; night audit preview saves nothing', async () => {
+  assert.equal((await call('GET', '/api/rooms/board', null, tok.kitchen)).status, 403);
+  const orders = (await call('GET', '/api/orders', null, tok.kitchen)).data;
+  for (const o of orders) {
+    assert.equal(o.total_paise, undefined);
+    assert.equal(o.customer_name, undefined);
+  }
+  assert.ok((await call('GET', '/api/orders', null, tok.owner)).data.every((o) => o.total_paise !== undefined));
+  const before = (await pool.query('SELECT count(*)::int AS n FROM folio_lines WHERE hotel_id = 1')).rows[0].n;
+  const prev = await call('GET', '/api/night-audit/preview', null, tok.owner);
+  assert.equal(prev.status, 200, JSON.stringify(prev.data));
+  assert.ok('nights_to_post' in prev.data && 'business_date' in prev.data);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM folio_lines WHERE hotel_id = 1')).rows[0].n, before);
+});
+
 test('super admin: edit hotel, delete plan and hotel safely', async () => {
   const p = (await call('POST', '/api/platform/auth/login', { email: 'admin@wayinn.app', password: 'Wayinn@123' })).data;
   const plan = (await call('POST', '/api/platform/plans', { code: `tmp${Date.now() % 100000}`, name: 'Temp plan', max_rooms: 5, price_monthly_paise: 0 }, p.token)).data;

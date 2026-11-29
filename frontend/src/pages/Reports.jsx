@@ -4,7 +4,7 @@ import { useApi } from '../lib/hooks.js';
 import { api, downloadCsv } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { rupees0, rupees, fmtDate, fmtDateTime, label, todayStr, addDays, plural } from '../lib/format.js';
-import { PageHeader, Stat, Loading, Tabs, Empty, Badge, useAction } from '../components/ui.jsx';
+import { PageHeader, Stat, Loading, Tabs, Empty, Badge, useAction, Modal } from '../components/ui.jsx';
 
 function Ring({ pct, label: l }) {
   const r = 54; const circ = 2 * Math.PI * r;
@@ -81,6 +81,7 @@ export default function Reports() {
   const outst = useApi(fin && tab === 'outstanding' ? '/reports/outstanding' : null, { skip: !fin || tab !== 'outstanding' });
   const hk = useApi(tab === 'ops' ? `/reports/housekeeping?${q}` : null, { skip: tab !== 'ops' });
   const [run, busy] = useAction();
+  const [audit, setAudit] = useState(null); // night-audit preview shown before running it
 
   const d = dash.data;
   if (!d) return <Loading />;
@@ -90,8 +91,22 @@ export default function Reports() {
     <div className="space-y-5">
       <PageHeader title="Owner dashboard" subtitle={`Today · ${fmtDate(d.today)}`}
         actions={can('folio.charge') && <button className="btn-secondary" disabled={busy} onClick={() => run(async () => {
-          const r = await api.post('/night-audit'); return r;
-        }, 'Night audit complete — room charges posted')}>Run night audit</button>} />
+          setAudit(await api.get('/night-audit/preview'));
+        })}>Run night audit</button>} />
+      <Modal open={!!audit} onClose={() => setAudit(null)} title="Run night audit?"
+        footer={<>
+          <button className="btn-secondary" onClick={() => setAudit(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy || !audit?.nights_to_post} onClick={() => run(async () => {
+            await api.post('/night-audit'); setAudit(null); dash.reload();
+          }, 'Night audit complete — room charges posted')}>Post {plural(audit?.nights_to_post || 0, 'room night')}</button>
+        </>}>
+        {audit && <div className="space-y-2 text-sm text-ink-600">
+          <p>Business date: <b>{fmtDate(audit.business_date)}</b> · {plural(audit.in_house, 'in-house room')}</p>
+          {audit.nights_to_post
+            ? <p>Room charges will be posted for: {audit.rooms.map((r) => `Room ${r.room}${r.nights > 1 ? ` (${r.nights} nights)` : ''}`).join(', ')}.</p>
+            : <p>Nothing to post — every in-house room is already charged up to today. The automatic night audit runs every 30 minutes.</p>}
+        </div>}
+      </Modal>
       <div className="hero">
         <div className="relative z-10 grid gap-8 p-6 sm:p-8 lg:grid-cols-[auto_minmax(0,1fr)] lg:items-center">
           <Ring pct={d.rooms.occupancy_pct} label={`${d.rooms.occupied} of ${plural(d.rooms.total - d.rooms.out_of_order, 'room')}`} />

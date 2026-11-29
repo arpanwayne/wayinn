@@ -87,7 +87,8 @@ r.get('/rooms', async (req, res) => {
       WHERE r.hotel_id = $1 ORDER BY r.floor NULLS FIRST, r.number`, [req.hotelId]));
 });
 
-r.get('/rooms/board', async (req, res) => {
+// Guest names and stays: not for kitchen-only logins (they only need their tickets).
+r.get('/rooms/board', requirePerm('bookings.view', 'rooms.status', 'hk.view', 'maintenance.view', 'pos.order'), async (req, res) => {
   res.json(await roomBoard(req.hotelId, hotelToday(req.hotel.timezone)));
 });
 
