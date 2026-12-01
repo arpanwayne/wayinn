@@ -11,6 +11,7 @@ import { audit } from '../lib/audit.js';
 import { loadIntegrations, maskedIntegrations, saveIntegrations, whatsappReady, whatsappSender,
   loadPlatformWhatsApp, maskedPlatformWhatsApp, savePlatformWhatsApp } from '../lib/integrations.js';
 import { sendWhatsAppHello, whatsAppTemplateStatus, createWhatsAppTemplates, ProviderError } from '../lib/providers.js';
+import { checkWhatsApp, subscribeWhatsAppApp } from '../lib/whatsappCheck.js';
 import { TEMPLATES } from '../lib/messages.js';
 import { normalizePhone } from '../lib/messages.js';
 import { publicUrl, publicUrlProblems } from '../config.js';
@@ -309,6 +310,28 @@ r.post('/platform/whatsapp/templates', async (req, res) => {
   const rows = await providerCall(() => createWhatsAppTemplates(p));
   await audit({ ...req, hotelId: null }, 'platform.whatsapp_templates_created', 'platform', null, { created: rows.filter((x) => x.created).map((x) => x.name), by: req.admin.email });
   res.json(rows);
+});
+
+// "Why is WhatsApp not working?" — asks Meta about token, number, account, webhook subscription and templates.
+r.get('/platform/whatsapp/check', async (_req, res) => {
+  res.json(await checkWhatsApp({ ...(await loadPlatformWhatsApp()), via: 'shared' }, { webhookUrl: publicUrl('/api/webhooks/whatsapp/shared') }));
+});
+r.post('/platform/whatsapp/subscribe', async (req, res) => {
+  const out = await providerCall(async () => subscribeWhatsAppApp(await loadPlatformWhatsApp()));
+  await audit({ ...req, hotelId: null }, 'platform.shared_whatsapp_subscribed', 'platform', null, { by: req.admin.email });
+  res.json(out);
+});
+r.get('/platform/hotels/:id/whatsapp/check', async (req, res) => {
+  const id = idParam(req.params.id);
+  const keys = await whatsappSender(id);
+  if (!keys) return res.json({ ok: false, checks: [{ key: 'keys', ok: false, label: 'Keys saved', detail: 'No own number and no shared Wayinn number for this hotel', fix: 'Add the hotel\'s WhatsApp keys here, or set up the shared number under WhatsApp (shared number).' }] });
+  res.json(await checkWhatsApp(keys, { webhookUrl: publicUrl(keys.via === 'shared' ? '/api/webhooks/whatsapp/shared' : `/api/webhooks/whatsapp/${id}`) }));
+});
+r.post('/platform/hotels/:id/whatsapp/subscribe', async (req, res) => {
+  const id = idParam(req.params.id);
+  const out = await providerCall(async () => subscribeWhatsAppApp(await hotelTemplateKeys(id)));
+  await audit({ ...req, hotelId: id }, 'platform.whatsapp_subscribed', 'hotel', id, { by: req.admin.email });
+  res.json(out);
 });
 
 // Data export for offboarding (JSON dump of the hotel's records)

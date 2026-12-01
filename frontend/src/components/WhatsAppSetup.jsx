@@ -39,6 +39,31 @@ export function WhatsAppTemplates({ path, opts, disabled, hint }) {
   );
 }
 
+/** "Check connection": asks Meta what works and what is broken, with the fix for each. `subscribePath` adds a "Subscribe app" button. */
+export function WhatsAppCheck({ path, subscribePath, opts, disabled }) {
+  const [res, setRes] = useState(null);
+  const [run, busy] = useAction();
+  const check = () => run(async () => setRes(await api.get(path, opts)));
+  const subscribe = () => run(async () => { await api.post(subscribePath, {}, opts); setRes(await api.get(path, opts)); }, 'App subscribed: incoming messages will now reach Wayinn');
+  const ICON = { true: '✅', false: '❌', null: '⚠️' };
+  const needsSub = res?.checks?.some((c) => c.key === 'subscribed' && c.ok === false);
+  return (
+    <div className="space-y-2 rounded-lg bg-ink-50 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div><div className="font-semibold">Connection check</div>
+          <div className="text-xs text-ink-500">Not working? This asks Meta about the token, number, account, incoming-message subscription and templates.</div></div>
+        <div className="flex gap-2">
+          {needsSub && subscribePath && <button className="btn-primary btn-sm" disabled={busy} onClick={subscribe}>Subscribe app</button>}
+          <button className="btn-secondary btn-sm" disabled={busy || disabled} onClick={check}>{busy ? 'Checking…' : 'Check connection'}</button>
+        </div>
+      </div>
+      {res && <ul className="space-y-1 text-sm">{res.checks.map((c) => (
+        <li key={c.key}><span className="mr-1">{ICON[c.ok]}</span><b>{c.label}</b>{c.detail && <span className="text-ink-600"> — {c.detail}</span>}
+          {c.ok !== true && c.fix && <div className="ml-6 text-xs text-red-700">{c.fix}</div>}</li>))}</ul>}
+    </div>
+  );
+}
+
 const P = { scope: 'platform' };
 
 /** Super admin: Wayinn's own number, used by every hotel that has not connected its own. */
@@ -87,6 +112,7 @@ export function SharedWhatsApp() {
         </div>
         <button className="btn-primary" disabled={busy} onClick={save}>Save</button>
       </div>
+      <WhatsAppCheck path="/platform/whatsapp/check" subscribePath="/platform/whatsapp/subscribe" opts={P} disabled={!saved.ready} />
       <WhatsAppTemplates path="/platform/whatsapp/templates" opts={P} disabled={!saved.ready || !saved.whatsapp_waba_id} />
     </div>
   );

@@ -4,7 +4,7 @@ import { useApi } from '../lib/hooks.js';
 import { api } from '../lib/api.js';
 import { fmtDateTime, label } from '../lib/format.js';
 import { Loading, Field, Badge, Modal, Empty, useAction } from '../components/ui.jsx';
-import { WhatsAppTemplates, TEMPLATE_LABELS } from '../components/WhatsAppSetup.jsx';
+import { WhatsAppTemplates, WhatsAppCheck, TEMPLATE_LABELS } from '../components/WhatsAppSetup.jsx';
 
 const TEMPLATE_NAMES = TEMPLATE_LABELS;
 
@@ -66,6 +66,7 @@ function OwnWhatsApp({ onChange }) {
           <button className="btn-primary ml-auto" disabled={busy} onClick={submit}>Save</button>
         </div>
       </div>}
+      <WhatsAppCheck path="/hotel/whatsapp/check" subscribePath={st.whatsapp_via === 'own' ? '/hotel/whatsapp/subscribe' : undefined} disabled={!st.whatsapp} />
       {st.whatsapp_via === 'own' && <WhatsAppTemplates path="/hotel/whatsapp/templates" disabled={!saved.whatsapp_waba_id}
         hint={saved.whatsapp_waba_id ? undefined : 'Add your WhatsApp Business Account ID above so Wayinn can create the message templates on your account.'} />}
     </div>
