@@ -8,8 +8,10 @@ import { requirePlatform, signToken } from '../middleware/auth.js';
 import { notFound, badRequest, conflict } from '../lib/errors.js';
 import { removeRow } from '../lib/remove.js';
 import { audit } from '../lib/audit.js';
-import { loadIntegrations, maskedIntegrations, saveIntegrations, whatsappReady } from '../lib/integrations.js';
-import { sendWhatsAppHello } from '../lib/providers.js';
+import { loadIntegrations, maskedIntegrations, saveIntegrations, whatsappReady, whatsappSender,
+  loadPlatformWhatsApp, maskedPlatformWhatsApp, savePlatformWhatsApp } from '../lib/integrations.js';
+import { sendWhatsAppHello, whatsAppTemplateStatus, createWhatsAppTemplates, ProviderError } from '../lib/providers.js';
+import { TEMPLATES } from '../lib/messages.js';
 import { normalizePhone } from '../lib/messages.js';
 import { publicUrl, publicUrlProblems } from '../config.js';
 import { loadGoogle } from '../lib/google/sync.js';
@@ -68,8 +70,13 @@ r.get('/platform/hotels', async (_req, res) => {
             COALESCE((h.settings->'addons'->>'rate_guard')::boolean, false) AS rate_guard,
             (SELECT count(*)::int FROM rooms r WHERE r.hotel_id = h.id AND r.active) AS rooms,
             (SELECT count(*)::int FROM users u WHERE u.hotel_id = h.id AND u.active) AS staff,
-            (SELECT max(created_at) FROM audit_logs a WHERE a.hotel_id = h.id) AS last_activity
-       FROM hotels h LEFT JOIN plans p ON p.id = h.plan_id ORDER BY h.created_at DESC`));
+            (SELECT max(created_at) FROM audit_logs a WHERE a.hotel_id = h.id) AS last_activity,
+            CASE WHEN i.whatsapp_phone_number_id IS NOT NULL AND i.whatsapp_token IS NOT NULL THEN 'own'
+                 WHEN COALESCE(i.use_shared_whatsapp, true) AND pi.whatsapp_phone_number_id IS NOT NULL AND pi.whatsapp_token IS NOT NULL THEN 'shared'
+            END AS whatsapp
+       FROM hotels h LEFT JOIN plans p ON p.id = h.plan_id LEFT JOIN hotel_integrations i ON i.hotel_id = h.id
+       CROSS JOIN platform_integrations pi
+      ORDER BY h.created_at DESC`));
 });
 
 r.get('/platform/hotels/:id', async (req, res) => {
@@ -202,17 +209,20 @@ r.post('/platform/hotels/:id/support-login', async (req, res) => {
 r.get('/platform/hotels/:id/integrations', async (req, res) => {
   const id = idParam(req.params.id);
   if (!(await one('SELECT id FROM hotels WHERE id = $1', [id]))) throw notFound();
-  res.json({ ...maskedIntegrations(await loadIntegrations(id)),
+  res.json({ ...maskedIntegrations(await loadIntegrations(id), await loadPlatformWhatsApp()),
     razorpay_webhook_url: publicUrl(`/api/webhooks/razorpay/${id}`),
     whatsapp_webhook_url: publicUrl(`/api/webhooks/whatsapp/${id}`) });
 });
 const opt = z.string().trim().max(500).nullable().optional();
+const wabaId = z.string().trim().regex(/^\d{6,20}$/, 'WhatsApp Business Account ID is digits only (WhatsApp Manager → Account tools)').nullable().optional().or(z.literal(''));
+const phoneId = z.string().trim().regex(/^\d{6,20}$/, 'Phone number ID is digits only (from WhatsApp Manager → API setup)').nullable().optional().or(z.literal(''));
 r.put('/platform/hotels/:id/integrations', async (req, res) => {
   const id = idParam(req.params.id);
   if (!(await one('SELECT id FROM hotels WHERE id = $1', [id]))) throw notFound();
   const b = parse(z.object({
-    whatsapp_phone_number_id: z.string().trim().regex(/^\d{6,20}$/, 'Phone number ID is digits only (from WhatsApp Manager → API setup)').nullable().optional().or(z.literal('')),
+    whatsapp_phone_number_id: phoneId,
     whatsapp_token: opt, whatsapp_verify_token: opt, whatsapp_app_secret: opt, whatsapp_language: z.string().trim().max(10).optional(),
+    whatsapp_waba_id: wabaId, use_shared_whatsapp: z.boolean().optional(),
     sms_auth_key: opt, sms_templates: z.record(z.string(), z.string()).optional(),
     smtp_host: opt, smtp_port: z.number().int().min(1).max(65535).nullable().optional(), smtp_user: opt, smtp_pass: opt, email_from: opt,
     razorpay_key_id: z.string().trim().regex(/^rzp_(test|live)_\w+$/, 'Razorpay key id starts with rzp_live_ or rzp_test_').nullable().optional().or(z.literal('')),
@@ -221,7 +231,7 @@ r.put('/platform/hotels/:id/integrations', async (req, res) => {
   await saveIntegrations(id, b);
   // Never log the secrets themselves, only which fields changed.
   await audit({ ...req, hotelId: id }, 'platform.integrations_updated', 'hotel', id, { fields: Object.keys(b), by: req.admin.email });
-  res.json(maskedIntegrations(await loadIntegrations(id)));
+  res.json(maskedIntegrations(await loadIntegrations(id), await loadPlatformWhatsApp()));
 });
 // Send Meta's ready-made "hello_world" message to check the WhatsApp keys.
 r.post('/platform/hotels/:id/integrations/test-whatsapp', async (req, res) => {
@@ -229,14 +239,76 @@ r.post('/platform/hotels/:id/integrations/test-whatsapp', async (req, res) => {
   const b = parse(z.object({ to: z.string() }), req.body);
   const to = normalizePhone(b.to);
   if (!to) throw badRequest('Enter a valid mobile number');
-  const integ = await loadIntegrations(id);
-  if (!whatsappReady(integ)) throw badRequest('Add the WhatsApp phone number ID and access token first');
+  const integ = await whatsappSender(id);
+  if (!integ) throw badRequest('Add the WhatsApp phone number ID and access token first (or set up Wayinn\'s shared number)');
   try {
     const out = await sendWhatsAppHello(integ, to);
-    res.json({ ok: true, message_id: out.ref });
+    res.json({ ok: true, message_id: out.ref, via: integ.via });
   } catch (e) {
     throw badRequest(e.message);
   }
+});
+
+// Message templates on the hotel's own WhatsApp Business Account: status, and create the missing ones.
+// A hotel on the shared number uses the templates of Wayinn's account (Platform → WhatsApp).
+async function hotelTemplateKeys(id) {
+  const own = await loadIntegrations(id);
+  if (!whatsappReady(own)) throw badRequest('This hotel has no WhatsApp number of its own. Templates for the shared number are under WhatsApp (shared number).');
+  if (!own.whatsapp_waba_id) throw badRequest('Add the WhatsApp Business Account ID first');
+  return own;
+}
+const templateRows = (status) => Object.keys(TEMPLATES).map((name) => ({ name, status: status[name]?.status || 'MISSING', error: status[name]?.reason || null }));
+const providerCall = async (fn) => {
+  try { return await fn(); } catch (e) { if (e instanceof ProviderError) throw badRequest(e.message); throw e; }
+};
+r.get('/platform/hotels/:id/whatsapp/templates', async (req, res) => {
+  const keys = await hotelTemplateKeys(idParam(req.params.id));
+  res.json(templateRows(await providerCall(() => whatsAppTemplateStatus(keys))));
+});
+r.post('/platform/hotels/:id/whatsapp/templates', async (req, res) => {
+  const id = idParam(req.params.id);
+  const rows = await providerCall(async () => createWhatsAppTemplates(await hotelTemplateKeys(id)));
+  await audit({ ...req, hotelId: id }, 'platform.whatsapp_templates_created', 'hotel', id, { created: rows.filter((x) => x.created).map((x) => x.name), by: req.admin.email });
+  res.json(rows);
+});
+
+// ---------------------------------------------------------------
+// Wayinn's shared WhatsApp number: used by every hotel that has not connected its own.
+// ---------------------------------------------------------------
+r.get('/platform/whatsapp', async (_req, res) => {
+  const p = await loadPlatformWhatsApp();
+  const { n } = await one(`SELECT count(*)::int AS n FROM hotels h LEFT JOIN hotel_integrations i ON i.hotel_id = h.id
+     WHERE COALESCE(i.use_shared_whatsapp, true) AND (i.whatsapp_phone_number_id IS NULL OR i.whatsapp_token IS NULL)`);
+  res.json({ ...maskedPlatformWhatsApp(p), hotels_using: n, webhook_url: publicUrl('/api/webhooks/whatsapp/shared') });
+});
+r.put('/platform/whatsapp', async (req, res) => {
+  const b = parse(z.object({
+    whatsapp_phone_number_id: phoneId, whatsapp_waba_id: wabaId, whatsapp_token: opt, whatsapp_verify_token: opt, whatsapp_app_secret: opt,
+    whatsapp_language: z.string().trim().max(10).optional(),
+  }), req.body);
+  await savePlatformWhatsApp(b);
+  await audit({ ...req, hotelId: null }, 'platform.shared_whatsapp_updated', 'platform', null, { fields: Object.keys(b), by: req.admin.email });
+  res.json(maskedPlatformWhatsApp(await loadPlatformWhatsApp()));
+});
+r.post('/platform/whatsapp/test', async (req, res) => {
+  const to = normalizePhone(parse(z.object({ to: z.string() }), req.body).to);
+  if (!to) throw badRequest('Enter a valid mobile number');
+  const p = await loadPlatformWhatsApp();
+  if (!whatsappReady(p)) throw badRequest('Add the phone number ID and access token first');
+  const out = await providerCall(() => sendWhatsAppHello(p, to));
+  res.json({ ok: true, message_id: out.ref });
+});
+r.get('/platform/whatsapp/templates', async (_req, res) => {
+  const p = await loadPlatformWhatsApp();
+  if (!p.whatsapp_waba_id || !whatsappReady(p)) throw badRequest('Add the phone number ID, access token and WhatsApp Business Account ID first');
+  res.json(templateRows(await providerCall(() => whatsAppTemplateStatus(p))));
+});
+r.post('/platform/whatsapp/templates', async (req, res) => {
+  const p = await loadPlatformWhatsApp();
+  if (!p.whatsapp_waba_id || !whatsappReady(p)) throw badRequest('Add the phone number ID, access token and WhatsApp Business Account ID first');
+  const rows = await providerCall(() => createWhatsAppTemplates(p));
+  await audit({ ...req, hotelId: null }, 'platform.whatsapp_templates_created', 'platform', null, { created: rows.filter((x) => x.created).map((x) => x.name), by: req.admin.email });
+  res.json(rows);
 });
 
 // Data export for offboarding (JSON dump of the hotel's records)

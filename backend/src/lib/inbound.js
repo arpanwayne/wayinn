@@ -91,7 +91,7 @@ async function staffCommand(hotel, integ, msg, deps) {
       const t = await db.one(
         `SELECT t.*, r.number FROM hk_tasks t JOIN rooms r ON r.id = t.room_id
           WHERE t.hotel_id = $1 AND lower(r.number) = lower($2) AND t.status IN ('pending','in_progress')
-          ORDER BY t.created_at LIMIT 1 FOR UPDATE OF t`, [hotel.id, arg]);
+          ORDER BY (right(COALESCE(t.assignee_phone, ''), 10) = right($3, 10)) DESC, t.created_at LIMIT 1 FOR UPDATE OF t`, [hotel.id, arg, String(msg.from)]);
       if (!t) return `No open housekeeping task for room ${arg}.`;
       await db.query(`UPDATE hk_tasks SET status = 'done', completed_at = now(), started_at = COALESCE(started_at, now()), notes = COALESCE(notes || E'\\n', '') || $2 WHERE id = $1`,
         [t.id, `Marked done on WhatsApp by ${who.name}`]);
@@ -172,3 +172,35 @@ export async function processWhatsAppWebhook(hotel, integ, body, deps = {}) {
   return result;
 }
 
+
+// ---------------------------------------------------------------
+// Wayinn's shared number. One webhook for every hotel that uses it: each message is handed to the hotel
+// that last sent a message to that person on the shared number (a housekeeper, a guest asked for ID, an
+// owner with a Rate Guard alert). People the shared number never messaged are ignored.
+// ---------------------------------------------------------------
+export async function hotelForSharedSender(from, db = { one }) {
+  const d = String(from || '').replace(/\D/g, '');
+  if (d.length < 8) return null;
+  return db.one(
+    `SELECT h.* FROM notifications_outbox o JOIN hotels h ON h.id = o.hotel_id
+      WHERE o.via = 'shared' AND right(o.recipient, 10) = right($1, 10)
+        AND h.subscription_status NOT IN ('suspended','cancelled')
+      ORDER BY o.id DESC LIMIT 1`, [d]);
+}
+
+export async function processSharedWebhook(shared, body, deps = {}) {
+  const result = {};
+  for (const entry of body?.entry || []) {
+    for (const change of entry.changes || []) {
+      const v = change.value || {};
+      if (v.metadata?.phone_number_id && String(v.metadata.phone_number_id) !== String(shared.whatsapp_phone_number_id)) continue;
+      for (const msg of v.messages || []) {
+        const hotel = await hotelForSharedSender(msg.from);
+        if (!hotel) { result.unknown_sender = (result.unknown_sender || 0) + 1; continue; }
+        const one1 = { entry: [{ changes: [{ value: { ...v, messages: [msg] } }] }] };
+        for (const [k, n] of Object.entries(await processWhatsAppWebhook(hotel, shared, one1, deps))) result[k] = (result[k] || 0) + n;
+      }
+    }
+  }
+  return result;
+}

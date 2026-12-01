@@ -4,11 +4,73 @@ import { useApi } from '../lib/hooks.js';
 import { api } from '../lib/api.js';
 import { fmtDateTime, label } from '../lib/format.js';
 import { Loading, Field, Badge, Modal, Empty, useAction } from '../components/ui.jsx';
+import { WhatsAppTemplates, TEMPLATE_LABELS } from '../components/WhatsAppSetup.jsx';
 
-const TEMPLATE_NAMES = {
-  booking_confirmation: 'Booking confirmed', checkin_welcome: 'Check-in welcome', deposit_received: 'Advance received', room_checkout_alert: 'Room checked out (staff)',
-  checkin_documents_request: 'Ask guest for ID', hk_task_alert: 'New housekeeping task (staff)', maintenance_alert: 'New maintenance request (staff)',
-};
+const TEMPLATE_NAMES = TEMPLATE_LABELS;
+
+/** Owner: connect the hotel's own WhatsApp number (or keep using Wayinn's shared number). */
+function OwnWhatsApp({ onChange }) {
+  const [saved, setSaved] = useState(null);
+  const [f, setF] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [testTo, setTestTo] = useState('');
+  const [run, busy] = useAction();
+  const fill = (d) => {
+    setSaved(d);
+    setF({ whatsapp_phone_number_id: d.whatsapp_phone_number_id || '', whatsapp_waba_id: d.whatsapp_waba_id || '', whatsapp_language: d.whatsapp_language || 'en',
+      whatsapp_token: '', whatsapp_verify_token: '', whatsapp_app_secret: '' });
+  };
+  useEffect(() => { api.get('/hotel/whatsapp').then(fill).catch(() => setSaved(false)); }, []);
+  if (saved === false) return null; // not the owner
+  if (!saved) return null;
+  const st = saved.status;
+  const set = (p) => setF({ ...f, ...p });
+  const secret = (k, l) => <Field label={l}><input className="input" type="password" autoComplete="new-password" placeholder={saved[k] || 'not set'} value={f[k]} onChange={(e) => set({ [k]: e.target.value })} /></Field>;
+  const plain = (k, l, ph) => <Field label={l}><input className="input" placeholder={ph} value={f[k]} onChange={(e) => set({ [k]: e.target.value.trim() })} /></Field>;
+  const save = (body) => run(async () => { fill(await api.put('/hotel/whatsapp', body)); onChange?.(); }, 'WhatsApp saved');
+  const submit = () => {
+    const body = { whatsapp_phone_number_id: f.whatsapp_phone_number_id || null, whatsapp_waba_id: f.whatsapp_waba_id || null, whatsapp_language: f.whatsapp_language || 'en' };
+    for (const k of ['whatsapp_token', 'whatsapp_verify_token', 'whatsapp_app_secret']) if (f[k]) body[k] = f[k];
+    save(body);
+  };
+  return (
+    <div className="card space-y-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="mb-0">WhatsApp</h2>
+        <Badge status={st.whatsapp_via === 'own' ? 'active' : st.whatsapp_via === 'shared' ? 'in_progress' : 'cancelled'}>
+          {st.whatsapp_via === 'own' ? 'Your own number ✓' : st.whatsapp_via === 'shared' ? 'Wayinn number ✓' : 'Not connected'}</Badge>
+      </div>
+      <p className="text-sm text-ink-600">
+        {st.whatsapp_via === 'own' && 'Messages to guests and staff go from your own WhatsApp Business number.'}
+        {st.whatsapp_via === 'shared' && 'Messages to guests and staff go from the Wayinn WhatsApp number, with your hotel\'s name in every message. Nothing else to set up. Want them from your own number? Connect it below.'}
+        {!st.whatsapp_via && 'No WhatsApp number is connected, so no messages go out. Connect your own WhatsApp Business number below, or ask Wayne E Solutions to switch on the Wayinn number for your hotel.'}
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Send a test message to"><input className="input" placeholder="Mobile number" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></Field>
+        <button className="btn-secondary" disabled={busy || !st.whatsapp || !testTo} onClick={() => run(() => api.post('/hotel/whatsapp/test', { to: testTo }), 'Test message sent')}>Send test</button>
+        <button className="btn-ghost" onClick={() => setOpen(!open)}>{open ? 'Hide' : st.whatsapp_via === 'own' ? 'Change my number' : 'Connect my own number'}</button>
+      </div>
+      {open && <div className="space-y-3 rounded-xl border border-ink-100 p-3">
+        <p className="text-xs text-ink-500">From Meta Business Suite → WhatsApp Manager. Your number must be verified by Meta under your own business. Saved secrets are never shown again; leave a box empty to keep what is saved.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {plain('whatsapp_phone_number_id', 'Phone number ID', 'API setup page')}
+          {plain('whatsapp_waba_id', 'WhatsApp Business Account ID', 'Account tools')}
+          {secret('whatsapp_token', 'Permanent access token')}
+          {plain('whatsapp_language', 'Template language', 'en')}
+          {secret('whatsapp_verify_token', 'Webhook verify token (any secret text)')}
+          {secret('whatsapp_app_secret', 'Meta app secret')}
+        </div>
+        <div className="text-xs text-ink-500">For guest ID photos and staff replies (DONE / FIXED): in your Meta app → WhatsApp → Configuration, set the callback URL to <code className="break-all">{saved.webhook_url}</code>, the verify token above, and subscribe to <b>messages</b>.</div>
+        <div className="flex justify-between gap-2">
+          {st.whatsapp_via === 'own' && <button className="btn-ghost text-red-600" disabled={busy} onClick={() => save({ whatsapp_phone_number_id: '', whatsapp_token: '' })}>Disconnect my number</button>}
+          <button className="btn-primary ml-auto" disabled={busy} onClick={submit}>Save</button>
+        </div>
+      </div>}
+      {st.whatsapp_via === 'own' && <WhatsAppTemplates path="/hotel/whatsapp/templates" disabled={!saved.whatsapp_waba_id}
+        hint={saved.whatsapp_waba_id ? undefined : 'Add your WhatsApp Business Account ID above so Wayinn can create the message templates on your account.'} />}
+    </div>
+  );
+}
 
 const CHANNEL_NAMES = { whatsapp: 'WhatsApp', sms: 'SMS', email: 'Email' };
 
@@ -60,12 +122,14 @@ export function MessagesPayments() {
     <div className="space-y-5">
       <div className="card p-4">
         <h2>Connections</h2>
-        <p className="mb-3 text-xs text-ink-500">Every hotel uses its own WhatsApp number and its own Razorpay account, so messages come from your name and payments reach your bank. Wayne E Solutions adds the keys for you — send them to your account manager.</p>
+        <p className="mb-3 text-xs text-ink-500">WhatsApp goes from your own number, or from the Wayinn number until you connect yours. Razorpay, SMS and email keys are added by Wayne E Solutions — send them to your account manager.</p>
         <div className="grid gap-2 sm:grid-cols-4">
           <Connected on={st.whatsapp}>WhatsApp</Connected><Connected on={st.whatsapp_inbound}>WhatsApp incoming (guest IDs, staff replies)</Connected><Connected on={st.sms}>SMS</Connected>
           <Connected on={st.email}>Email</Connected><Connected on={st.razorpay}>Razorpay</Connected>
         </div>
       </div>
+
+      <OwnWhatsApp onChange={() => integ.reload()} />
 
       <div className="card p-4">
         <h2>Messages to guests</h2>

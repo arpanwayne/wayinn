@@ -7,8 +7,8 @@ import { parse, idParam } from '../lib/validate.js';
 import { requireStaff, requirePerm } from '../middleware/auth.js';
 import { notFound, badRequest, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
-import { loadIntegrations, whatsappInboundReady, safeEqual, hmacHex } from '../lib/integrations.js';
-import { processWhatsAppWebhook, DOC_MIME } from '../lib/inbound.js';
+import { loadIntegrations, loadPlatformWhatsApp, whatsappInboundReady, safeEqual, hmacHex } from '../lib/integrations.js';
+import { processWhatsAppWebhook, processSharedWebhook, DOC_MIME } from '../lib/inbound.js';
 import { MAX_DOC_BYTES } from '../lib/providers.js';
 import { queueNotification } from '../lib/notify.js';
 
@@ -22,6 +22,27 @@ const FROM = 'FROM guest_documents d LEFT JOIN guests g ON g.id = d.guest_id LEF
 // ---------------------------------------------------------------
 // WhatsApp webhook (Meta). No login: the hotel is in the URL and every delivery is checked against its app secret.
 // ---------------------------------------------------------------
+// Wayinn's shared number (used by every hotel without its own). Registered before /:hotelId so "shared" is not read as an id.
+r.get('/webhooks/whatsapp/shared', async (req, res) => {
+  const p = await loadPlatformWhatsApp();
+  if (req.query['hub.mode'] === 'subscribe' && p.whatsapp_verify_token && safeEqual(req.query['hub.verify_token'], p.whatsapp_verify_token)) {
+    return res.type('text/plain').send(String(req.query['hub.challenge'] ?? ''));
+  }
+  res.status(403).json({ error: 'Verification failed' });
+});
+r.post('/webhooks/whatsapp/shared', async (req, res) => {
+  const p = await loadPlatformWhatsApp();
+  if (!whatsappInboundReady(p)) return res.status(404).json({ error: 'Not set up' });
+  const sig = String(req.get('x-hub-signature-256') || '').replace(/^sha256=/, '');
+  if (!safeEqual(sig, hmacHex(p.whatsapp_app_secret, req.rawBody || ''))) return res.status(401).json({ error: 'Bad signature' });
+  try {
+    res.json({ ok: true, result: await processSharedWebhook(p, req.body, req.app.locals.whatsappDeps) });
+  } catch (e) {
+    console.error('shared whatsapp webhook failed:', e.message);
+    res.status(500).json({ error: 'Try again' });
+  }
+});
+
 r.get('/webhooks/whatsapp/:hotelId', async (req, res) => {
   const integ = await loadIntegrations(idParam(req.params.hotelId));
   if (req.query['hub.mode'] === 'subscribe' && integ.whatsapp_verify_token && safeEqual(req.query['hub.verify_token'], integ.whatsapp_verify_token)) {

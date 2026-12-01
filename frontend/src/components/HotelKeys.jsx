@@ -3,14 +3,15 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { Field, Badge, useAction } from './ui.jsx';
+import { WhatsAppTemplates } from './WhatsAppSetup.jsx';
 
 const P = { scope: 'platform' };
 const SECRETS = ['whatsapp_token', 'whatsapp_app_secret', 'whatsapp_verify_token', 'sms_auth_key', 'smtp_pass', 'razorpay_key_secret', 'razorpay_webhook_secret'];
-const PLAIN = ['whatsapp_phone_number_id', 'whatsapp_language', 'smtp_host', 'smtp_user', 'email_from', 'razorpay_key_id'];
+const PLAIN = ['whatsapp_phone_number_id', 'whatsapp_waba_id', 'whatsapp_language', 'smtp_host', 'smtp_user', 'email_from', 'razorpay_key_id'];
 const TEMPLATES = [['booking_confirmation', 'Booking confirmed'], ['checkin_welcome', 'Check-in welcome'], ['deposit_received', 'Advance received'], ['room_checkout_alert', 'Room checked out (staff)'],
   ['checkin_documents_request', 'Ask guest for ID'], ['hk_task_alert', 'New housekeeping task (staff)'], ['maintenance_alert', 'New maintenance request (staff)']];
 
-export default function HotelKeys({ hotelId }) {
+export default function HotelKeys({ hotelId, onSaved }) {
   const [saved, setSaved] = useState(null);
   const [f, setF] = useState(null);
   const [testTo, setTestTo] = useState('');
@@ -18,7 +19,7 @@ export default function HotelKeys({ hotelId }) {
   const fill = (d) => {
     setSaved(d);
     setF({ ...Object.fromEntries(PLAIN.map((k) => [k, d[k] || ''])), ...Object.fromEntries(SECRETS.map((k) => [k, ''])),
-      smtp_port: d.smtp_port || '', sms_templates: { ...(d.sms_templates || {}) } });
+      smtp_port: d.smtp_port || '', sms_templates: { ...(d.sms_templates || {}) }, use_shared_whatsapp: d.use_shared_whatsapp !== false });
   };
   useEffect(() => { api.get(`/platform/hotels/${hotelId}/integrations`, P).then(fill); }, [hotelId]);
   if (!f) return <div className="text-ink-400">Loading keys…</div>;
@@ -32,7 +33,9 @@ export default function HotelKeys({ hotelId }) {
       sms_templates: Object.fromEntries(Object.entries(f.sms_templates).filter(([, v]) => v?.trim()).map(([k, v]) => [k, v.trim()])) };
     for (const k of SECRETS) if (f[k]) body[k] = f[k];
     body.whatsapp_language = f.whatsapp_language || 'en';
+    body.use_shared_whatsapp = f.use_shared_whatsapp;
     fill(await api.put(`/platform/hotels/${hotelId}/integrations`, body, P));
+    onSaved?.();
   }, 'Keys saved');
   const st = saved.status;
   return (
@@ -40,8 +43,17 @@ export default function HotelKeys({ hotelId }) {
       <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">Hotel's own keys</span>
         {[['whatsapp', 'WhatsApp'], ['whatsapp_inbound', 'Incoming'], ['sms', 'SMS'], ['email', 'Email'], ['razorpay', 'Razorpay']].map(([k, l]) => <Badge key={k} status={st[k] ? 'active' : 'cancelled'}>{l}{st[k] ? ' ✓' : ''}</Badge>)}</div>
 
+      <div className="rounded-lg bg-ink-50 p-3 text-sm">
+        <b>WhatsApp:</b>{' '}
+        {st.whatsapp_via === 'own' ? 'sending from the hotel\'s own number.'
+          : st.whatsapp_via === 'shared' ? 'sending from Wayinn\'s shared number (no number of its own yet).'
+          : 'not connected: no own number, and the shared Wayinn number is not set up or is switched off for this hotel.'}
+        <label className="mt-2 flex items-center gap-2"><input type="checkbox" checked={f.use_shared_whatsapp} onChange={(e) => set({ use_shared_whatsapp: e.target.checked })} />
+          Use Wayinn's shared number while the hotel has no number of its own</label>
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         {plain('whatsapp_phone_number_id', 'WhatsApp phone number ID', 'from WhatsApp Manager → API setup')}
+        {plain('whatsapp_waba_id', 'WhatsApp Business Account ID', 'needed to create templates')}
         {secret('whatsapp_token', 'WhatsApp access token (permanent)')}
         {plain('whatsapp_language', 'Template language', 'en')}
         {secret('whatsapp_verify_token', 'Webhook verify token (any secret text)')}
@@ -50,6 +62,11 @@ export default function HotelKeys({ hotelId }) {
         <div className="flex items-end gap-2 sm:col-span-3">
           <Field label="Send test (Meta hello_world)"><input className="input" placeholder="Mobile number" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></Field>
           <button className="btn-secondary" disabled={busy || !st.whatsapp || !testTo} onClick={() => run(() => api.post(`/platform/hotels/${hotelId}/integrations/test-whatsapp`, { to: testTo }, P), 'Test message sent')}>Send test</button>
+        </div>
+        <div className="sm:col-span-3">
+          {st.whatsapp_via === 'own'
+            ? <WhatsAppTemplates path={`/platform/hotels/${hotelId}/whatsapp/templates`} opts={P} disabled={!saved.whatsapp_waba_id} />
+            : <div className="text-xs text-ink-500">Templates: on the shared number they are created once for all hotels (WhatsApp tab). They are created here once this hotel connects its own number.</div>}
         </div>
       </div>
 

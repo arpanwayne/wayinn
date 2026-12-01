@@ -5,6 +5,7 @@ import { store, useAuth } from '../lib/auth.jsx';
 import { rupees0, fmtDate, fmtDateTime, label } from '../lib/format.js';
 import { Logo } from '../components/Layout.jsx';
 import HotelKeys from '../components/HotelKeys.jsx';
+import { SharedWhatsApp } from '../components/WhatsAppSetup.jsx';
 import { Badge, Modal, Field, Stat, Tabs, DeleteDialog, useAction, Loading } from '../components/ui.jsx';
 
 const P = { scope: 'platform' };
@@ -90,13 +91,14 @@ export default function Platform() {
   const [del, setDel] = useState(null); // { kind: 'hotel' | 'plan', ...row }
   const [run, busy] = useAction();
   const [opening, setOpening] = useState(null); // hotel id being loaded, so a slow first click shows it is working
-  const openHotel = async (id) => {
+  const openHotel = async (id, keys = false) => {
     if (opening) return;
     setOpening(id);
     let h;
     try { h = await api.get(`/platform/hotels/${id}`, P); } finally { setOpening(null); }
     setDetail({ ...h, edit: { name: h.name || '', city: h.city || '', state: h.state || '', phone: h.phone || '', email: h.email || '',
       plan_id: h.plan_id || '', subscription_status: h.subscription_status, trial_ends_at: h.trial_ends_at ? h.trial_ends_at.slice(0, 10) : '' } });
+    if (keys) setTimeout(() => document.getElementById('hotel-keys')?.scrollIntoView({ behavior: 'smooth' }), 150);
   };
   const setE = (p) => setDetail({ ...detail, edit: { ...detail.edit, ...p } });
 
@@ -122,17 +124,20 @@ export default function Platform() {
           <Stat label="At risk" value={stats.at_risk} tone={stats.at_risk ? 'bad' : 'default'} /><Stat label="Rooms" value={stats.rooms} />
           <Stat label="Guests in house" value={stats.guests_in_house} /><Stat label="MRR" value={rupees0(stats.mrr_paise)} tone="good" />
         </div>}
-        <Tabs tabs={[['hotels', 'Hotels'], ['plans', 'Plans'], ['rateguard', 'Rate Guard & Google']]} value={tab} onChange={setTab} />
+        <Tabs tabs={[['hotels', 'Hotels'], ['whatsapp', 'WhatsApp'], ['plans', 'Plans'], ['rateguard', 'Rate Guard & Google']]} value={tab} onChange={setTab} />
         {tab === 'rateguard' && <RateGuardAdmin />}
+        {tab === 'whatsapp' && <SharedWhatsApp />}
         {tab === 'hotels' && (
           <div className="card overflow-x-auto">
             <div className="flex justify-end p-3"><button className="btn-primary" onClick={() => setForm({ name: '', slug: '', city: '', phone: '', email: '', gstin: '', plan_id: plans.find((p) => p.active)?.id || '', trial_days: 14, owner: { name: '', email: '', phone: '', password: '' } })}>+ Onboard hotel</button></div>
             <table className="table">
-              <thead><tr><th>Hotel</th><th>Plan</th><th>Rooms</th><th>Staff</th><th>Status</th><th>Last activity</th><th /></tr></thead>
+              <thead><tr><th>Hotel</th><th>Plan</th><th>Rooms</th><th>Staff</th><th>WhatsApp</th><th>Status</th><th>Last activity</th><th /></tr></thead>
               <tbody>{hotels.map((h) => (
                 <tr key={h.id}>
                   <td><button className="link" onClick={() => run(() => openHotel(h.id))}>{h.name}</button><div className="text-xs text-ink-500">{h.slug} · {h.city}</div></td>
                   <td>{h.plan || '—'}</td><td>{h.rooms}{h.max_rooms ? ` / ${h.max_rooms}` : ''}</td><td>{h.staff}</td>
+                  <td><button type="button" title="WhatsApp, SMS, email and Razorpay keys" onClick={() => run(() => openHotel(h.id, true))}>
+                    <Badge status={h.whatsapp === 'own' ? 'active' : h.whatsapp === 'shared' ? 'in_progress' : 'cancelled'}>{h.whatsapp === 'own' ? 'Own number' : h.whatsapp === 'shared' ? 'Shared number' : 'Connect'}</Badge></button></td>
                   <td><Badge status={h.subscription_status} />{h.subscription_status === 'trial' && h.trial_ends_at && <div className="text-xs text-ink-500">ends {fmtDate(h.trial_ends_at)}</div>}</td>
                   <td className="text-ink-500">{fmtDateTime(h.last_activity)}</td>
                   <td className="whitespace-nowrap text-right">
@@ -240,7 +245,7 @@ export default function Platform() {
             <Field label="Trial ends"><input type="date" className="input" value={detail.edit.trial_ends_at} onChange={(e) => setE({ trial_ends_at: e.target.value })} /></Field>
             <div><span className="label">Link name · GSTIN</span>{detail.slug} · {detail.gstin || '—'}<div className="text-xs text-ink-500">Created {fmtDate(detail.created_at)}</div></div>
           </div>
-          <HotelKeys hotelId={detail.id} />
+          <div id="hotel-keys"><HotelKeys hotelId={detail.id} onSaved={load} /></div>
           <table className="table"><tbody>{detail.users.map((u) => <tr key={u.id}><td>{u.name}<div className="text-xs text-ink-500">{u.email}</div></td><td>{label(u.role)}</td><td>{u.active ? 'Active' : 'Inactive'}</td><td className="text-ink-500">{fmtDateTime(u.last_login_at)}</td></tr>)}</tbody></table>
         </div>}
       </Modal>
