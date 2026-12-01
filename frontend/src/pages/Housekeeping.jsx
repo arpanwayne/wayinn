@@ -26,7 +26,7 @@ export default function Housekeeping() {
     <div>
       <PageHeader title="Housekeeping" subtitle={`${plural(open.length, 'open task')}`}
         actions={<>
-          {manager && <button className="btn-primary" onClick={() => setNewTask({ room_id: '', task_type: 'cleaning', priority: 'normal', assigned_to: '', notes: '' })}>+ Task</button>}
+          {manager && <button className="btn-primary" onClick={() => setNewTask({ room_id: '', task_type: 'cleaning', priority: 'normal', assignee_phone: '', notes: '' })}>+ Task</button>}
           <button className="btn-secondary" onClick={() => setLost({ room_id: '', item: '', description: '' })}>Log lost item</button>
         </>} />
       {data.alerts.not_ready_for_arrival.length > 0 && (
@@ -48,11 +48,12 @@ export default function Housekeeping() {
               {t.status !== 'done' && t.status !== 'cancelled' && (
                 <div className="mt-3 flex flex-wrap gap-1">
                   {manager && (
-                    <select className="input w-auto py-1 text-xs" value={t.assigned_to || ''} onChange={(e) => act(t, 'assign', { assigned_to: e.target.value ? Number(e.target.value) : null })}>
-                      <option value="">Assign…</option>{data.staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    <select className="input w-auto py-1 text-xs" title="Housekeeping team from Setup → Messages & payments. They get the task on WhatsApp."
+                      value={t.assignee_phone || ''} onChange={(e) => act(t, 'assign', { assignee_phone: e.target.value || null })}>
+                      <option value="">{(data.team || []).length ? 'Assign…' : 'Add housekeeping people in Setup'}</option>{(data.team || []).map((s) => <option key={s.phone} value={s.phone}>{s.name}</option>)}
                     </select>
                   )}
-                  {manager && <button className="btn-ghost btn-sm" onClick={() => setEdit({ ...t, assigned_to: t.assigned_to || '', notes: t.notes || '' })}>Edit</button>}
+                  {manager && <button className="btn-ghost btn-sm" onClick={() => setEdit({ ...t, assignee_phone: t.assignee_phone || '', notes: t.notes || '' })}>Edit</button>}
                   <div className="flex-1" />
                   {t.status === 'pending' && <button className="btn-secondary btn-sm" disabled={busy} onClick={() => act(t, 'start')}>Start</button>}
                   <button className="btn-primary btn-sm" disabled={busy} onClick={() => act(t, 'complete')}>Done</button>
@@ -89,13 +90,13 @@ export default function Housekeeping() {
       )}
       <Modal open={!!newTask} onClose={() => setNewTask(null)} title="New housekeeping task"
         footer={<><button className="btn-secondary" onClick={() => setNewTask(null)}>Cancel</button><button className="btn-primary" disabled={!newTask?.room_id || busy} onClick={() => run(async () => {
-          await api.post('/housekeeping/tasks', { ...newTask, room_id: Number(newTask.room_id), assigned_to: newTask.assigned_to ? Number(newTask.assigned_to) : null }); setNewTask(null); reload();
+          await api.post('/housekeeping/tasks', { ...newTask, room_id: Number(newTask.room_id), assignee_phone: newTask.assignee_phone || null }); setNewTask(null); reload();
         }, 'Task created')}>Create</button></>}>
         {newTask && <div className="grid grid-cols-2 gap-3">
           <Field label="Room"><select className="input" value={newTask.room_id} onChange={(e) => setNewTask({ ...newTask, room_id: e.target.value })}><option value="">Select</option>{data.rooms.map((r) => <option key={r.id} value={r.id}>{r.number}</option>)}</select></Field>
           <Field label="Type"><select className="input" value={newTask.task_type} onChange={(e) => setNewTask({ ...newTask, task_type: e.target.value })}>{['cleaning', 'inspection', 'turndown', 'deep_clean'].map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></Field>
           <Field label="Priority"><select className="input" value={newTask.priority} onChange={(e) => setNewTask({ ...newTask, priority: e.target.value })}>{['low', 'normal', 'high', 'urgent'].map((x) => <option key={x}>{x}</option>)}</select></Field>
-          <Field label="Assign to"><select className="input" value={newTask.assigned_to} onChange={(e) => setNewTask({ ...newTask, assigned_to: e.target.value })}><option value="">Unassigned</option>{data.staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+          <Field label="Assign to" hint={(data.team || []).length ? 'They get the task on WhatsApp' : 'Add housekeeping people in Setup → Messages & payments'}><select className="input" value={newTask.assignee_phone} onChange={(e) => setNewTask({ ...newTask, assignee_phone: e.target.value })}><option value="">Unassigned</option>{(data.team || []).map((s) => <option key={s.phone} value={s.phone}>{s.name}</option>)}</select></Field>
           <Field label="Notes" className="col-span-2"><input className="input" value={newTask.notes} onChange={(e) => setNewTask({ ...newTask, notes: e.target.value })} /></Field>
         </div>}
       </Modal>
@@ -108,13 +109,13 @@ export default function Housekeeping() {
           <button className="btn-secondary" onClick={() => setEdit(null)}>Back</button>
           <button className="btn-primary" disabled={busy} onClick={() => run(async () => {
             await api.patch(`/housekeeping/tasks/${edit.id}`, { action: 'update', task_type: edit.task_type, priority: edit.priority, notes: edit.notes,
-              assigned_to: edit.assigned_to ? Number(edit.assigned_to) : null });
+              assignee_phone: edit.assignee_phone || null });
             setEdit(null); reload();
           }, 'Task saved')}>Save</button></>}>
         {edit && <div className="grid grid-cols-2 gap-3">
           <Field label="Type"><select className="input" value={edit.task_type} onChange={(e) => setEdit({ ...edit, task_type: e.target.value })}>{['cleaning', 'inspection', 'turndown', 'deep_clean', 'request'].map((x) => <option key={x} value={x}>{label(x)}</option>)}</select></Field>
           <Field label="Priority"><select className="input" value={edit.priority} onChange={(e) => setEdit({ ...edit, priority: e.target.value })}>{['low', 'normal', 'high', 'urgent'].map((x) => <option key={x}>{x}</option>)}</select></Field>
-          <Field label="Assign to" className="col-span-2"><select className="input" value={edit.assigned_to} onChange={(e) => setEdit({ ...edit, assigned_to: e.target.value })}><option value="">Unassigned</option>{data.staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+          <Field label="Assign to" className="col-span-2"><select className="input" value={edit.assignee_phone} onChange={(e) => setEdit({ ...edit, assignee_phone: e.target.value })}><option value="">Unassigned</option>{(data.team || []).map((s) => <option key={s.phone} value={s.phone}>{s.name}</option>)}</select></Field>
           <Field label="Notes" className="col-span-2"><input className="input" value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
         </div>}
       </Modal>

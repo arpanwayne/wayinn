@@ -8,12 +8,32 @@ import { notFound, badRequest, forbidden, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { roomBoard } from '../lib/rooms.js';
 import { hotelToday } from '../lib/dates.js';
-import { queueTeamAlert } from '../lib/notify.js';
+import { queueTeamAlert, queueToStaffPhone } from '../lib/notify.js';
+import { normalizePhone } from '../lib/messages.js';
 
 const r = Router();
 r.use(['/housekeeping', '/maintenance', '/requests', '/lost-found'], requireStaff);
 
 const PRIORITY = ['low', 'normal', 'high', 'urgent'];
+
+/**
+ * The housekeeping / maintenance people the owner added in Setup → Messages & payments. They have no login:
+ * a task is assigned to them by WhatsApp number, and they close it by replying DONE / FIXED.
+ */
+export function teamContacts(hotel, team) {
+  return (hotel.settings?.staff_contacts || [])
+    .filter((c) => c.team === team && c.name && normalizePhone(c.phone))
+    .map((c) => ({ name: c.name, phone: normalizePhone(c.phone) }));
+}
+/** Resolve an assignee number sent by the app to one of the team. undefined = not sent, null = clear. */
+function pickAssignee(hotel, team, phone) {
+  if (phone === undefined) return undefined;
+  if (phone === null || phone === '') return null;
+  const c = teamContacts(hotel, team).find((x) => x.phone === normalizePhone(phone));
+  if (!c) throw badRequest(`This number is not in the ${team} team. Add the person in Setup → Messages & payments first.`);
+  return c;
+}
+const assigneePhone = z.string().max(20).nullable().optional();
 
 // ---------------------------------------------------------------
 // Housekeeping
@@ -22,36 +42,37 @@ r.get('/housekeeping/board', requirePerm('hk.view'), async (req, res) => {
   const today = hotelToday(req.hotel.timezone);
   const rooms = await roomBoard(req.hotelId, today);
   const tasks = await many(
-    `SELECT t.*, r.number AS room_number, u.name AS assigned_name FROM hk_tasks t JOIN rooms r ON r.id = t.room_id
+    `SELECT t.*, r.number AS room_number, COALESCE(t.assignee_name, u.name) AS assigned_name FROM hk_tasks t JOIN rooms r ON r.id = t.room_id
        LEFT JOIN users u ON u.id = t.assigned_to
       WHERE t.hotel_id = $1 AND (t.status IN ('pending','in_progress') OR t.completed_at > now() - interval '12 hours')
         ${can(req, 'hk.manage') ? '' : 'AND (t.assigned_to = $2 OR t.assigned_to IS NULL)'}
       ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, t.created_at`,
     can(req, 'hk.manage') ? [req.hotelId] : [req.hotelId, req.user.id]);
-  const staff = can(req, 'hk.manage')
-    ? await many(`SELECT id, name, role FROM users WHERE hotel_id = $1 AND active AND role IN ('front_desk','owner') ORDER BY name`, [req.hotelId])
-    : [];
+  // Who a task can be assigned to: the housekeeping team from Setup (no login, reached on WhatsApp).
+  const team = can(req, 'hk.manage') ? teamContacts(req.hotel, 'housekeeping') : [];
   // Rooms not ready for an arrival today
   const notReady = rooms.filter((x) => x.arriving_stay_id && !['ready', 'inspected'].includes(x.hk_status));
-  res.json({ rooms, tasks, staff, alerts: { not_ready_for_arrival: notReady.map((x) => ({ room: x.number, hk_status: x.hk_status, guest: x.arriving_guest })) } });
+  res.json({ rooms, tasks, team, alerts: { not_ready_for_arrival: notReady.map((x) => ({ room: x.number, hk_status: x.hk_status, guest: x.arriving_guest })) } });
 });
 
 r.post('/housekeeping/tasks', requirePerm('hk.manage'), async (req, res) => {
   const b = parse(z.object({
     room_id: z.number().int(), task_type: z.enum(['cleaning', 'inspection', 'turndown', 'deep_clean', 'request']).default('cleaning'),
-    priority: z.enum(PRIORITY).default('normal'), assigned_to: z.number().int().nullable().optional(),
+    priority: z.enum(PRIORITY).default('normal'), assigned_to: z.number().int().nullable().optional(), assignee_phone: assigneePhone,
     due_at: z.string().datetime({ offset: true }).nullable().optional(), notes: z.string().nullable().optional(),
   }), req.body);
-  const room = await one('SELECT id FROM rooms WHERE id = $1 AND hotel_id = $2', [b.room_id, req.hotelId]);
+  const room = await one('SELECT id, number FROM rooms WHERE id = $1 AND hotel_id = $2', [b.room_id, req.hotelId]);
   if (!room) throw badRequest('Unknown room');
+  const who = pickAssignee(req.hotel, 'housekeeping', b.assignee_phone);
   const t = await one(
-    `INSERT INTO hk_tasks (hotel_id, room_id, task_type, priority, assigned_to, due_at, notes, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-    [req.hotelId, b.room_id, b.task_type, b.priority, b.assigned_to ?? null, b.due_at ?? null, b.notes ?? null, req.user.id]);
-  await audit(req, 'hk.task_created', 'hk_task', t.id, { room_id: b.room_id, type: b.task_type });
-  const rm = await one('SELECT number FROM rooms WHERE id = $1', [b.room_id]);
-  await queueTeamAlert(req.hotelId, 'housekeeping', 'hk_task_alert',
-    { task: b.task_type.replace(/_/g, ' '), room: rm.number, hotel: req.hotel.name, priority: b.priority, note: b.notes });
+    `INSERT INTO hk_tasks (hotel_id, room_id, task_type, priority, assigned_to, assignee_name, assignee_phone, due_at, notes, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [req.hotelId, b.room_id, b.task_type, b.priority, who ? null : b.assigned_to ?? null, who?.name ?? null, who?.phone ?? null, b.due_at ?? null, b.notes ?? null, req.user.id]);
+  await audit(req, 'hk.task_created', 'hk_task', t.id, { room_id: b.room_id, type: b.task_type, assignee: who?.name });
+  const alert = { task: b.task_type.replace(/_/g, ' '), room: room.number, hotel: req.hotel.name, priority: b.priority, note: b.notes };
+  // Assigned: only that person is messaged. Unassigned: the whole housekeeping team, as before.
+  t.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'hk_task_alert', alert)
+    : await queueTeamAlert(req.hotelId, 'housekeeping', 'hk_task_alert', alert);
   res.status(201).json(t);
 });
 
@@ -59,7 +80,7 @@ r.patch('/housekeeping/tasks/:id', requirePerm('hk.manage', 'hk.work'), async (r
   const id = idParam(req.params.id);
   const b = parse(z.object({
     action: z.enum(['assign', 'start', 'complete', 'cancel', 'update']),
-    assigned_to: z.number().int().nullable().optional(), priority: z.enum(PRIORITY).optional(), notes: z.string().optional(),
+    assigned_to: z.number().int().nullable().optional(), assignee_phone: assigneePhone, priority: z.enum(PRIORITY).optional(), notes: z.string().optional(),
     task_type: z.enum(['cleaning', 'inspection', 'turndown', 'deep_clean', 'request']).optional(),
     room_status_after: z.enum(['ready', 'inspected']).optional(), // what to set the room to on completion
   }), req.body);
@@ -69,14 +90,23 @@ r.patch('/housekeeping/tasks/:id', requirePerm('hk.manage', 'hk.work'), async (r
     const manager = can(req, 'hk.manage');
     if (!manager && t.assigned_to && t.assigned_to !== req.user.id) throw forbidden('This task is assigned to someone else');
     if (['assign', 'cancel', 'update'].includes(b.action) && !manager) throw forbidden();
+    const who = pickAssignee(req.hotel, 'housekeeping', b.assignee_phone);
+    const setWho = async () => {
+      if (who !== undefined) {
+        await db.query('UPDATE hk_tasks SET assignee_name = $1, assignee_phone = $2, assigned_to = NULL WHERE id = $3', [who?.name ?? null, who?.phone ?? null, id]);
+      } else if (b.assigned_to !== undefined) {
+        await db.query('UPDATE hk_tasks SET assigned_to = $1, assignee_name = NULL, assignee_phone = NULL WHERE id = $2', [b.assigned_to, id]);
+      }
+    };
     switch (b.action) {
       case 'assign':
-        await db.query('UPDATE hk_tasks SET assigned_to = $1 WHERE id = $2', [b.assigned_to ?? null, id]); break;
+        if (!['pending', 'in_progress'].includes(t.status)) throw badRequest(`Task is ${t.status}`);
+        await setWho(); break;
       case 'update':
         if (!['pending', 'in_progress'].includes(t.status)) throw badRequest(`Task is ${t.status}`);
-        await db.query(`UPDATE hk_tasks SET priority = COALESCE($1, priority), notes = COALESCE($2, notes), task_type = COALESCE($3, task_type),
-                        assigned_to = CASE WHEN $5 THEN $4 ELSE assigned_to END WHERE id = $6`,
-          [b.priority ?? null, b.notes ?? null, b.task_type ?? null, b.assigned_to ?? null, b.assigned_to !== undefined, id]); break;
+        await db.query(`UPDATE hk_tasks SET priority = COALESCE($1, priority), notes = COALESCE($2, notes), task_type = COALESCE($3, task_type) WHERE id = $4`,
+          [b.priority ?? null, b.notes ?? null, b.task_type ?? null, id]);
+        await setWho(); break;
       case 'start':
         if (t.status !== 'pending') throw badRequest(`Task is ${t.status}`);
         await db.query(`UPDATE hk_tasks SET status = 'in_progress', started_at = now(), assigned_to = COALESCE(assigned_to, $1) WHERE id = $2`, [req.user.id, id]);
@@ -109,9 +139,17 @@ r.patch('/housekeeping/tasks/:id', requirePerm('hk.manage', 'hk.work'), async (r
         }
         break;
     }
-    await audit(req, `hk.task_${b.action}`, 'hk_task', id, { room_id: t.room_id, assigned_to: b.assigned_to }, db);
-    return db.one('SELECT * FROM hk_tasks WHERE id = $1', [id]);
+    await audit(req, `hk.task_${b.action}`, 'hk_task', id, { room_id: t.room_id, assigned_to: b.assigned_to, assignee: who?.name }, db);
+    const row = await db.one('SELECT t.*, r.number AS room_number FROM hk_tasks t JOIN rooms r ON r.id = t.room_id WHERE t.id = $1', [id]);
+    // Tell the newly assigned person on WhatsApp (not when the same person is saved again).
+    row.notify = who && who.phone !== t.assignee_phone;
+    return row;
   });
+  if (out.notify) {
+    out.alerted = await queueToStaffPhone(req.hotelId, out.assignee_phone, 'hk_task_alert',
+      { task: out.task_type.replace(/_/g, ' '), room: out.room_number, hotel: req.hotel.name, priority: out.priority, note: out.notes });
+  }
+  delete out.notify;
   res.json(out);
 });
 
@@ -130,10 +168,13 @@ r.delete('/housekeeping/tasks/:id', requirePerm('hk.manage'), async (req, res) =
 // ---------------------------------------------------------------
 // Maintenance
 // ---------------------------------------------------------------
+// The maintenance people from Setup, for the "Assign to" list.
+r.get('/maintenance/team', requirePerm('maintenance.view'), async (req, res) => res.json(teamContacts(req.hotel, 'maintenance')));
+
 r.get('/maintenance', requirePerm('maintenance.view'), async (req, res) => {
   const open = req.query.all ? '' : `AND m.status IN ('open','in_progress')`;
   res.json(await many(
-    `SELECT m.*, r.number AS room_number, u.name AS assigned_name, c.name AS created_by_name
+    `SELECT m.*, r.number AS room_number, COALESCE(m.assignee_name, u.name) AS assigned_name, c.name AS created_by_name
        FROM maintenance_requests m LEFT JOIN rooms r ON r.id = m.room_id LEFT JOIN users u ON u.id = m.assigned_to
        LEFT JOIN users c ON c.id = m.created_by
       WHERE m.hotel_id = $1 ${open} ORDER BY CASE m.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, m.created_at DESC LIMIT 300`,
@@ -143,14 +184,15 @@ r.get('/maintenance', requirePerm('maintenance.view'), async (req, res) => {
 r.post('/maintenance', requirePerm('maintenance.manage'), async (req, res) => {
   const b = parse(z.object({
     room_id: z.number().int().nullable().optional(), title: z.string().min(2), description: z.string().nullable().optional(),
-    priority: z.enum(PRIORITY).default('normal'), assigned_to: z.number().int().nullable().optional(),
+    priority: z.enum(PRIORITY).default('normal'), assigned_to: z.number().int().nullable().optional(), assignee_phone: assigneePhone,
     mark_out_of_order: z.boolean().default(false),
   }), req.body);
+  const who = pickAssignee(req.hotel, 'maintenance', b.assignee_phone);
   const m = await tx(async (db) => {
     const row = await db.one(
-      `INSERT INTO maintenance_requests (hotel_id, room_id, title, description, priority, assigned_to, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [req.hotelId, b.room_id ?? null, b.title, b.description ?? null, b.priority, b.assigned_to ?? null, req.user.id]);
+      `INSERT INTO maintenance_requests (hotel_id, room_id, title, description, priority, assigned_to, assignee_name, assignee_phone, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [req.hotelId, b.room_id ?? null, b.title, b.description ?? null, b.priority, who ? null : b.assigned_to ?? null, who?.name ?? null, who?.phone ?? null, req.user.id]);
     if (b.mark_out_of_order && b.room_id) {
       const occ = await db.one(`SELECT id FROM stays WHERE room_id = $1 AND status = 'checked_in'`, [b.room_id]);
       if (occ) throw badRequest('Room is occupied; cannot mark it out of order');
@@ -160,8 +202,9 @@ r.post('/maintenance', requirePerm('maintenance.manage'), async (req, res) => {
     return row;
   });
   const rm = m.room_id ? await one('SELECT number FROM rooms WHERE id = $1', [m.room_id]) : null;
-  await queueTeamAlert(req.hotelId, 'maintenance', 'maintenance_alert',
-    { title: m.title, room: rm ? `room ${rm.number}` : 'common area', hotel: req.hotel.name, priority: m.priority, id: m.id });
+  const alert = { title: m.title, room: rm ? `room ${rm.number}` : 'common area', hotel: req.hotel.name, priority: m.priority, id: m.id };
+  m.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'maintenance_alert', alert)
+    : await queueTeamAlert(req.hotelId, 'maintenance', 'maintenance_alert', alert);
   res.status(201).json(m);
 });
 
@@ -169,9 +212,11 @@ r.patch('/maintenance/:id', requirePerm('maintenance.manage', 'maintenance.work'
   const id = idParam(req.params.id);
   const b = parse(z.object({
     status: z.enum(['open', 'in_progress', 'resolved', 'cancelled']).optional(), assigned_to: z.number().int().nullable().optional(),
+    assignee_phone: assigneePhone,
     priority: z.enum(PRIORITY).optional(), resolution_notes: z.string().optional(), return_room_to_service: z.boolean().default(true),
   }), req.body);
-  if ((b.assigned_to !== undefined || b.priority || b.status === 'cancelled') && !can(req, 'maintenance.manage')) throw forbidden();
+  if ((b.assigned_to !== undefined || b.assignee_phone !== undefined || b.priority || b.status === 'cancelled') && !can(req, 'maintenance.manage')) throw forbidden();
+  const who = pickAssignee(req.hotel, 'maintenance', b.assignee_phone);
   const m = await tx(async (db) => {
     const cur = await db.one('SELECT * FROM maintenance_requests WHERE id = $1 AND hotel_id = $2 FOR UPDATE', [id, req.hotelId]);
     if (!cur) throw notFound();
@@ -183,6 +228,13 @@ r.patch('/maintenance/:id', requirePerm('maintenance.manage', 'maintenance.work'
               resolved_by = CASE WHEN $1 = 'resolved' THEN $6 ELSE resolved_by END
         WHERE id = $7 RETURNING *`,
       [b.status ?? null, b.assigned_to !== undefined, b.assigned_to ?? null, b.priority ?? null, b.resolution_notes ?? null, req.user.id, id]);
+    if (who !== undefined) {
+      await db.query('UPDATE maintenance_requests SET assignee_name = $1, assignee_phone = $2, assigned_to = NULL WHERE id = $3', [who?.name ?? null, who?.phone ?? null, id]);
+      Object.assign(row, { assignee_name: who?.name ?? null, assignee_phone: who?.phone ?? null, assigned_to: null });
+      row.notify = who && who.phone !== cur.assignee_phone;
+    } else if (b.assigned_to !== undefined) {
+      await db.query('UPDATE maintenance_requests SET assignee_name = NULL, assignee_phone = NULL WHERE id = $1', [id]);
+    }
     if (b.status === 'resolved' && cur.room_id && b.return_room_to_service) {
       await db.query(`UPDATE rooms SET hk_status = 'dirty', out_of_order_reason = NULL WHERE id = $1 AND hk_status = 'out_of_order'`, [cur.room_id]);
     }
@@ -190,6 +242,12 @@ r.patch('/maintenance/:id', requirePerm('maintenance.manage', 'maintenance.work'
     await audit(req, 'maintenance.updated', 'maintenance', id, b, db);
     return row;
   });
+  if (m.notify) {
+    const rm = m.room_id ? await one('SELECT number FROM rooms WHERE id = $1', [m.room_id]) : null;
+    m.alerted = await queueToStaffPhone(req.hotelId, who.phone, 'maintenance_alert',
+      { title: m.title, room: rm ? `room ${rm.number}` : 'common area', hotel: req.hotel.name, priority: m.priority, id: m.id });
+  }
+  delete m.notify;
   res.json(m);
 });
 

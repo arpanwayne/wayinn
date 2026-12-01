@@ -6,8 +6,11 @@ import { requireStaff, requirePerm } from '../middleware/auth.js';
 import { PERMISSIONS, ROLE_PERMISSIONS } from '../lib/permissions.js';
 import { taxSettings } from '../lib/money.js';
 import { audit } from '../lib/audit.js';
-import { badRequest } from '../lib/errors.js';
-import { loadIntegrations, integrationStatus, randomToken, sha256 } from '../lib/integrations.js';
+import { badRequest, forbidden } from '../lib/errors.js';
+import { loadIntegrations, integrationStatus, randomToken, sha256, loadPlatformWhatsApp, whatsappSender, whatsappReady,
+  maskedIntegrations, saveIntegrations, WHATSAPP_FIELDS } from '../lib/integrations.js';
+import { sendWhatsAppHello, whatsAppTemplateStatus, createWhatsAppTemplates, ProviderError } from '../lib/providers.js';
+import { TEMPLATES, normalizePhone } from '../lib/messages.js';
 import { query } from '../db.js';
 import { publicUrl } from '../config.js';
 
@@ -99,10 +102,62 @@ r.get('/hotel/integrations', requirePerm('hotel.settings'), async (req, res) => 
   const types = await many('SELECT id, name FROM room_types WHERE hotel_id = $1 AND active ORDER BY base_rate_paise', [req.hotelId]);
   const apiBase = publicUrl('/api');
   res.json({
-    ...integrationStatus(i),
+    ...integrationStatus(i, await loadPlatformWhatsApp()),
     channel_api_base: `${apiBase}/channel/v1`,
     ical_links: i.ical_token ? types.map((t) => ({ room_type: t.name, url: `${apiBase}/channel/ical/${i.ical_token}/${t.id}.ics` })) : [],
   });
+});
+
+// ---------------------------------------------------------------
+// The hotel's own WhatsApp number, connected by the owner (the super admin can do the same from Platform).
+// Secrets are never sent back: only the last 4 characters. Without its own number the hotel uses Wayinn's
+// shared number, if Wayne E Solutions has set it up.
+// ---------------------------------------------------------------
+const ownerOnly = (req, _res, next) => next(req.user.role === 'owner' ? undefined : forbidden('Only the owner can change the WhatsApp connection'));
+const ownWhatsApp = async (hotelId) => {
+  const m = maskedIntegrations(await loadIntegrations(hotelId), await loadPlatformWhatsApp());
+  return { ...Object.fromEntries(WHATSAPP_FIELDS.map((k) => [k, m[k]])), status: m.status, webhook_url: publicUrl(`/api/webhooks/whatsapp/${hotelId}`) };
+};
+const providerCall = async (fn) => {
+  try { return await fn(); } catch (e) { if (e instanceof ProviderError) throw badRequest(e.message); throw e; }
+};
+const digits = (msg) => z.string().trim().regex(/^\d{6,20}$/, msg).nullable().optional().or(z.literal(''));
+r.get('/hotel/whatsapp', requirePerm('hotel.settings'), ownerOnly, async (req, res) => res.json(await ownWhatsApp(req.hotelId)));
+r.put('/hotel/whatsapp', requirePerm('hotel.settings'), ownerOnly, async (req, res) => {
+  const opt = z.string().trim().max(500).nullable().optional();
+  const b = parse(z.object({
+    whatsapp_phone_number_id: digits('Phone number ID is digits only (WhatsApp Manager → API setup)'),
+    whatsapp_waba_id: digits('WhatsApp Business Account ID is digits only (WhatsApp Manager → Account tools)'),
+    whatsapp_token: opt, whatsapp_verify_token: opt, whatsapp_app_secret: opt, whatsapp_language: z.string().trim().max(10).optional(),
+  }), req.body);
+  await saveIntegrations(req.hotelId, b);
+  await audit(req, 'hotel.whatsapp_updated', 'hotel', req.hotelId, { fields: Object.keys(b) });
+  res.json(await ownWhatsApp(req.hotelId));
+});
+r.post('/hotel/whatsapp/test', requirePerm('hotel.settings'), ownerOnly, async (req, res) => {
+  const to = normalizePhone(parse(z.object({ to: z.string() }), req.body).to);
+  if (!to) throw badRequest('Enter a valid mobile number');
+  const keys = await whatsappSender(req.hotelId);
+  if (!keys) throw badRequest('WhatsApp is not connected yet');
+  const out = await providerCall(() => sendWhatsAppHello(keys, to));
+  res.json({ ok: true, message_id: out.ref, via: keys.via });
+});
+const ownTemplateKeys = async (hotelId) => {
+  const own = await loadIntegrations(hotelId);
+  if (!whatsappReady(own)) throw badRequest('Connect your own WhatsApp number first. On the shared Wayinn number the templates are already handled for you.');
+  if (!own.whatsapp_waba_id) throw badRequest('Add the WhatsApp Business Account ID first');
+  return own;
+};
+r.get('/hotel/whatsapp/templates', requirePerm('hotel.settings'), ownerOnly, async (req, res) => {
+  const keys = await ownTemplateKeys(req.hotelId);
+  const st = await providerCall(() => whatsAppTemplateStatus(keys));
+  res.json(Object.keys(TEMPLATES).map((name) => ({ name, status: st[name]?.status || 'MISSING', error: st[name]?.reason || null })));
+});
+r.post('/hotel/whatsapp/templates', requirePerm('hotel.settings'), ownerOnly, async (req, res) => {
+  const keys = await ownTemplateKeys(req.hotelId);
+  const rows = await providerCall(() => createWhatsAppTemplates(keys));
+  await audit(req, 'hotel.whatsapp_templates_created', 'hotel', req.hotelId, { created: rows.filter((x) => x.created).map((x) => x.name) });
+  res.json(rows);
 });
 
 // Channel-manager API key: shown once, only its hash is kept. Making a new one stops the old one.

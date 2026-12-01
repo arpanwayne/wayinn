@@ -1,7 +1,7 @@
 // Senders for WhatsApp (Meta Cloud API), SMS (MSG91 flow) and email (SMTP).
 // Each returns { ref } on success and throws ProviderError on failure. `retry` says if trying again later can help.
 import nodemailer from 'nodemailer';
-import { TEMPLATES, renderText } from './messages.js';
+import { TEMPLATES, renderText, templateCreateBody } from './messages.js';
 
 export class ProviderError extends Error {
   constructor(message, retry = true) { super(message); this.retry = retry; }
@@ -107,4 +107,59 @@ export async function sendEmail(integ, to, template, payload, transportFactory =
     // 5xx SMTP replies (bad address, rejected) are final; network problems and 4xx are temporary.
     throw new ProviderError(`Email: ${e.message}`, !(e.responseCode >= 500));
   }
+}
+
+// ---------------------------------------------------------------
+// Message templates on the WhatsApp Business Account. Needs the WABA id and a token with the
+// whatsapp_business_management permission (the same permanent System User token normally has it).
+// ---------------------------------------------------------------
+async function graphGet(keys, path, fetchImpl) {
+  let res;
+  try { res = await fetchImpl(`${GRAPH()}${path}`, { headers: { authorization: `Bearer ${keys.whatsapp_token}` } }); } catch (e) {
+    throw new ProviderError(`WhatsApp not reachable: ${e.message}`);
+  }
+  const data = await readJson(res);
+  if (!res.ok) throw new ProviderError(`WhatsApp: ${data?.error?.message || data?.raw || `HTTP ${res.status}`}`, res.status === 429 || res.status >= 500);
+  return data;
+}
+
+/** Every template on the account: { name: { status, language, reason } }. */
+export async function whatsAppTemplateStatus(keys, fetchImpl = fetch) {
+  if (!keys?.whatsapp_waba_id) throw new ProviderError('Add the WhatsApp Business Account ID first', false);
+  const out = {};
+  let path = `/${encodeURIComponent(keys.whatsapp_waba_id)}/message_templates?fields=name,status,language,rejected_reason&limit=100`;
+  for (let page = 0; path && page < 20; page++) {
+    const data = await graphGet(keys, path, fetchImpl);
+    for (const t of data.data || []) {
+      if (!out[t.name] || t.language === (keys.whatsapp_language || 'en')) out[t.name] = { status: t.status, language: t.language, reason: t.rejected_reason || null };
+    }
+    const next = data.paging?.next;
+    path = next ? next.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+/, '') : null;
+  }
+  return out;
+}
+
+/**
+ * Create every Wayinn template that the account does not have yet. Meta reviews them (usually minutes);
+ * until a template is APPROVED, messages using it fail and are shown as failed in Recent messages.
+ * Returns one row per template: { name, status, created, error }.
+ */
+export async function createWhatsAppTemplates(keys, fetchImpl = fetch) {
+  const existing = await whatsAppTemplateStatus(keys, fetchImpl);
+  const lang = keys.whatsapp_language || 'en';
+  const rows = [];
+  for (const name of Object.keys(TEMPLATES)) {
+    if (existing[name]) { rows.push({ name, status: existing[name].status, created: false, error: existing[name].reason }); continue; }
+    let res;
+    try {
+      res = await fetchImpl(`${GRAPH()}/${encodeURIComponent(keys.whatsapp_waba_id)}/message_templates`, {
+        method: 'POST', headers: { authorization: `Bearer ${keys.whatsapp_token}`, 'content-type': 'application/json' },
+        body: JSON.stringify(templateCreateBody(name, lang)),
+      });
+    } catch (e) { rows.push({ name, status: 'NOT_CREATED', created: false, error: `WhatsApp not reachable: ${e.message}` }); continue; }
+    const data = await readJson(res);
+    if (res.ok) rows.push({ name, status: data.status || 'PENDING', created: true, error: null });
+    else rows.push({ name, status: 'NOT_CREATED', created: false, error: data?.error?.error_user_msg || data?.error?.message || `HTTP ${res.status}` });
+  }
+  return rows;
 }

@@ -71,6 +71,20 @@ export async function queueToPhones(hotelId, phones, template, payload) {
   }
 }
 
+/** One staff member (e.g. the housekeeper a task was assigned to), on the channel chosen for staff alerts. */
+export async function queueToStaffPhone(hotelId, phone, template, payload) {
+  try {
+    const p = normalizePhone(phone);
+    if (!p) return 0;
+    const { rows } = await query('SELECT settings FROM hotels WHERE id = $1', [hotelId]);
+    await insert(hotelId, rows[0]?.settings?.staff_alert_channel === 'sms' ? 'sms' : 'whatsapp', p, template, payload, 'staff');
+    return 1;
+  } catch (e) {
+    console.error('queueToStaffPhone failed', e.message);
+    return 0;
+  }
+}
+
 async function hotelChannels(hotelId) {
   const { rows } = await query('SELECT settings FROM hotels WHERE id = $1', [hotelId]);
   return rows[0]?.settings?.notifications || {};

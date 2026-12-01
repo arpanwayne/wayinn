@@ -34,9 +34,18 @@ export default function Folio() {
           <Badge status={f.status} />{f.invoice_no && <span className="badge bg-ink-800 text-white">{f.invoice_no}</span>}
           {f.booking_id && <Link to={`/bookings/${f.booking_id}`} className="btn-secondary">Booking</Link>}
           <Link to={`/print/invoice/${f.id}`} target="_blank" className="btn-secondary">{f.status === 'closed' ? 'Print / download invoice' : 'Print / download bill'}</Link>
-          {open && can('invoice.issue') && t.balance_paise <= 0 && t.total_paise > 0 && f.stay_status !== 'checked_in' &&
-            <button className="btn-primary" disabled={busy} onClick={() => done('Invoice issued')(() => api.post(`/folios/${id}/invoice`))}>Issue final invoice</button>}
+          {open && can('invoice.issue') && t.balance_paise <= 0 && !['checked_in', 'reserved', 'tentative'].includes(f.stay_status) && (t.total_paise > 0 || f.stay_status) &&
+            <button className="btn-primary" disabled={busy} onClick={() => done(t.total_paise > 0 ? 'Invoice issued, bill closed' : 'Bill closed')(() => api.post(`/folios/${id}/invoice`))}>
+              {t.total_paise > 0 ? 'Issue final invoice & close' : 'Close bill'}</button>}
         </>} />
+
+      {open && f.stay_id && f.stay_status && f.stay_status !== 'checked_in' && f.stay_status !== 'reserved' && t.balance_paise > 0 && (
+        <div className="card flex flex-wrap items-center justify-between gap-3 border-amber-300 bg-amber-50 px-4 py-3">
+          <div><div className="font-semibold">Guest has checked out with {rupees(t.balance_paise)} still due</div>
+            <div className="text-sm text-ink-600">When the money comes in (to you or the front desk, cash or UPI), record it here. The bill is closed and the final invoice is issued.</div></div>
+          {can('payments.record') && <button className="btn-primary" onClick={() => openModal('settle', { method: 'upi' })}>Mark paid & close bill</button>}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <div className="card px-4 py-3"><div className="label">Charges (incl. tax)</div><div className="num text-xl">{rupees(t.total_paise)}</div></div>
@@ -105,6 +114,21 @@ export default function Folio() {
           <Field label="Method"><select className="input" value={form.method} onChange={(e) => set({ method: e.target.value })}>{METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
           <Field label="Reference / UTR" className="col-span-2"><input className="input" value={form.reference || ''} onChange={(e) => set({ reference: e.target.value })} /></Field>
           {form.kind === 'refund' && <Field label="Refund reason *" className="col-span-2"><input className="input" value={form.notes || ''} onChange={(e) => set({ notes: e.target.value })} /></Field>}
+        </div>
+      </Modal>
+
+      <Modal open={modal === 'settle'} onClose={() => setModal(null)} title={`Mark ${rupees(t.balance_paise)} paid & close bill`}
+        footer={<><button className="btn-secondary" onClick={() => setModal(null)}>Cancel</button>
+          <button className="btn-primary" disabled={busy} onClick={() => run(async () => {
+            const r = await api.post(`/folios/${id}/settle`, { method: form.method, reference: form.reference || null, notes: form.notes || null });
+            setModal(null); reload();
+            return r;
+          }, 'Payment recorded, bill closed')}>Record payment & close</button></>}>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="col-span-2 text-sm text-ink-600">Records one payment of <b>{rupees(t.balance_paise)}</b> (the full balance) and issues the final invoice{can('invoice.issue') ? '' : ' (the owner issues the invoice if you are not allowed to)'}.</div>
+          <Field label="Paid by"><select className="input" value={form.method} onChange={(e) => set({ method: e.target.value })}>{METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+          <Field label="Reference / UTR"><input className="input" value={form.reference || ''} onChange={(e) => set({ reference: e.target.value })} /></Field>
+          <Field label="Note (e.g. paid to owner on 3 Dec)" className="col-span-2"><input className="input" value={form.notes || ''} onChange={(e) => set({ notes: e.target.value })} /></Field>
         </div>
       </Modal>
 

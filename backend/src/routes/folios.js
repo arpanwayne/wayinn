@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { one, many, tx } from '../db.js';
 import { parse, idParam } from '../lib/validate.js';
-import { requireStaff, requirePerm, assertPerm } from '../middleware/auth.js';
+import { requireStaff, requirePerm, assertPerm, can } from '../middleware/auth.js';
 import { notFound, badRequest, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { loadFolio, folioTotals, taxBreakup } from '../lib/folio.js';
@@ -185,6 +185,35 @@ r.post('/folios/:id/payments', requirePerm('payments.record'), async (req, res) 
     return row;
   });
   res.status(201).json(p);
+});
+
+// "Mark paid & close": a guest who left without paying pays later (to the owner, the front desk, by UPI…).
+// Records one payment for the whole balance and issues the final invoice, which closes the bill.
+// While the guest is still in the room the payment is recorded but the bill stays open.
+r.post('/folios/:id/settle', requirePerm('payments.record'), async (req, res) => {
+  const id = idParam(req.params.id);
+  const b = parse(z.object({
+    method: z.enum(METHODS), reference: z.string().trim().max(200).optional().nullable(), notes: z.string().trim().max(500).optional().nullable(),
+  }), req.body);
+  const out = await tx(async (db) => {
+    const f = await getOpenFolio(db, req.hotelId, id);
+    if (f.status === 'closed') throw conflict('This bill is already closed');
+    const totals = await folioTotals(db, id);
+    let payment = null;
+    if (totals.balance_paise > 0) {
+      payment = await db.one(
+        `INSERT INTO payments (hotel_id, folio_id, kind, method, amount_paise, reference, notes, received_by)
+         VALUES ($1,$2,'payment',$3,$4,$5,$6,$7) RETURNING *`,
+        [req.hotelId, id, b.method, totals.balance_paise, b.reference || null, b.notes || 'Balance settled', req.user.id]);
+      await audit(req, 'payment.payment', 'folio', id, { payment_id: payment.id, method: b.method, amount_paise: totals.balance_paise, settle: true }, db);
+    }
+    const stay = f.stay_id ? await db.one('SELECT status FROM stays WHERE id = $1', [f.stay_id]) : null;
+    if (stay?.status === 'checked_in') return { payment, closed: false, reason: 'Guest is still checked in. The bill closes at checkout.' };
+    if (!can(req, 'invoice.issue')) return { payment, closed: false, reason: 'Payment recorded. Ask the owner to issue the final invoice.' };
+    const inv = await issueInvoice(db, req, id);
+    return { payment, closed: true, invoice_no: inv.invoice_no };
+  });
+  res.json(out);
 });
 
 r.post('/folios/:id/payments/:pid/void', requirePerm('payments.void'), async (req, res) => {

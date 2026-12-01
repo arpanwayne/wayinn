@@ -1,7 +1,7 @@
 // Delivers queued messages from notifications_outbox. Runs inside the API process every 30 seconds
 // (see jobs.js), and can also be run by hand: `npm run outbox` (one pass) or `npm run outbox -- --watch`.
 import { pool } from '../db.js';
-import { loadIntegrations, whatsappReady, smsReady, emailReady } from './integrations.js';
+import { loadIntegrations, whatsappSender, smsReady, emailReady } from './integrations.js';
 import { sendWhatsApp, sendSms, sendEmail, ProviderError } from './providers.js';
 
 export const MAX_ATTEMPTS = 5;
@@ -22,19 +22,24 @@ export async function processOutbox({ limit = 25, deps = {} } = {}) {
   const integCache = new Map();
   const result = { sent: 0, failed: 0, skipped: 0, retry: 0 };
   for (const m of rows) {
-    if (!integCache.has(m.hotel_id)) integCache.set(m.hotel_id, await loadIntegrations(m.hotel_id));
-    const integ = integCache.get(m.hotel_id);
-    const ready = { whatsapp: whatsappReady, sms: smsReady, email: emailReady }[m.channel](integ);
+    if (!integCache.has(m.hotel_id)) {
+      const own = await loadIntegrations(m.hotel_id);
+      integCache.set(m.hotel_id, { own, wa: await whatsappSender(m.hotel_id, own) });
+    }
+    const { own, wa } = integCache.get(m.hotel_id);
+    // WhatsApp goes out on the hotel's own number, or on Wayinn's shared number when the hotel has none.
+    const integ = m.channel === 'whatsapp' ? wa : own;
+    const ready = m.channel === 'whatsapp' ? !!wa : { sms: smsReady, email: emailReady }[m.channel](own);
     if (!ready) {
-      // Strict: a hotel without its own keys sends nothing (no shared Wayinn number).
       await pool.query(`UPDATE notifications_outbox SET status = 'skipped', error = $2 WHERE id = $1`,
-        [m.id, `${m.channel} is not connected for this hotel`]);
+        [m.id, m.channel === 'whatsapp' ? 'WhatsApp is not connected: no hotel number and no shared Wayinn number' : `${m.channel} is not connected for this hotel`]);
       result.skipped++;
       continue;
     }
     try {
       const { ref } = await send[m.channel](integ, m.recipient, m.template, m.payload);
-      await pool.query(`UPDATE notifications_outbox SET status = 'sent', sent_at = now(), provider_ref = $2, error = NULL WHERE id = $1`, [m.id, ref]);
+      await pool.query(`UPDATE notifications_outbox SET status = 'sent', sent_at = now(), provider_ref = $2, error = NULL, via = $3 WHERE id = $1`,
+        [m.id, ref, m.channel === 'whatsapp' ? integ.via : null]);
       result.sent++;
     } catch (e) {
       const retry = !(e instanceof ProviderError) || e.retry;

@@ -67,7 +67,7 @@ test('phone numbers and message text', () => {
   assert.equal(normalizePhone('09876543210'), '919876543210');
   assert.equal(normalizePhone('+1 204 555 0101'), '12045550101');
   assert.equal(normalizePhone('12345'), null);
-  assert.match(renderText('room_checkout_alert', { room: '101', hotel: 'H', note: 'Clean it.' }), /Room 101 at H has just checked out\. Clean it\./);
+  assert.match(renderText('room_checkout_alert', { room: '101', hotel: 'H', note: 'Clean it.' }), /Room 101 at H has just checked out\. Note: Clean it\. Thank you\./);
 });
 
 test('super admin keys are masked; hotel staff only see connected / not connected', async () => {

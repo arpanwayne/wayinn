@@ -24,7 +24,9 @@ export default function Billing() {
                   <td>{f.guest_name || '—'}<div className="text-xs text-ink-500">{f.booking_ref}</div></td>
                   <td>{f.room_number || '—'}</td>
                   <td><Badge status={f.status} /> {f.stay_status && <Badge status={f.stay_status} />}</td>
-                  <td className={`text-right font-semibold tabular-nums ${f.balance_paise > 0 ? 'text-red-600' : f.balance_paise < 0 ? 'text-brand-700' : ''}`}>{f.balance_paise < 0 ? `${rupees(-f.balance_paise)} credit` : rupees(f.balance_paise)}</td>
+                  <td className={`text-right font-semibold tabular-nums ${f.balance_paise > 0 ? 'text-red-600' : f.balance_paise < 0 ? 'text-brand-700' : ''}`}>{f.balance_paise < 0 ? `${rupees(-f.balance_paise)} credit` : rupees(f.balance_paise)}
+                    {f.status === 'open' && f.balance_paise > 0 && ['checked_out', 'no_show'].includes(f.stay_status) &&
+                      <Link to={`/folios/${f.id}`} className="mt-0.5 block text-xs font-normal text-night-700 underline">Mark paid & close</Link>}</td>
                 </tr>
               ))}
             </tbody>

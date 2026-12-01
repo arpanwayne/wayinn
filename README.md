@@ -82,12 +82,7 @@ Tests (end-to-end against a real database, after migrate + seed): `cd backend &&
 - Auto mode: a change within ±15% (editable) of the day's starting rate is applied straight away and logged; bigger changes wait for approval.
 - Monthly report (Rates → History): direct vs OTA bookings and the OTA commission saved.
 
-Create these **Utility** WhatsApp templates (language `en`):
-
-| Template | Text |
-|---|---|
-| `rate_alert` | Rate Guard, {{1}}: {{2}} now shows {{3}} for {{4}} on {{5}}. Suggested direct rate {{6}} + GST. Reply YES {{7}} to approve or NO {{7}} to skip. |
-| `rate_alert_summary` | Rate Guard, {{1}}: {{2}} new rate suggestions for {{3}} to {{4}}. Open Wayinn, Rates, Rate Guard to review them, or reply YES ALL to approve all. |
+The WhatsApp templates `rate_alert` and `rate_alert_summary` are created by Wayinn with the others (see *WhatsApp templates* below).
 
 **Google Hotels** (comes with the add-on). Wayne E Solutions is the connectivity partner with one Hotel Center account; each hotel gets a permanent Hotel ID `WAYINN<id>`.
 
@@ -113,18 +108,13 @@ Set `PUBLIC_APP_URL` to the public frontend URL (used inside room QR codes) and 
 
 ## Messages, payments and OTAs
 
-Every hotel uses **its own** WhatsApp number, MSG91 account, SMTP mailbox and Razorpay account. The super admin adds the keys in `/platform` → hotel → *Hotel's own keys* (secrets are stored in `hotel_integrations`, shown back only as `••••last4`, never sent to hotel staff). The owner switches things on in **Setup → Messages & payments** and **Setup → Online channels**. A hotel without keys sends nothing (no shared Wayinn number).
+**WhatsApp: shared Wayinn number or the hotel's own.** The super admin sets up Wayne E Solutions' own verified number once in `/platform` → **WhatsApp** (phone number ID, WhatsApp Business Account ID, permanent System User token, webhook verify token, app secret; stored in `platform_integrations`). Every hotel without its own number sends from it — no Meta verification per hotel; the hotel's name is in every template. Webhook for the shared number: `/api/webhooks/whatsapp/shared`; a reply (DONE 101, an ID photo, YES K7P2) goes to the hotel that last messaged that person on the shared number. A hotel that wants messages from its own name connects its own number: the owner in **Setup → Messages & payments → WhatsApp → Connect my own number**, or the super admin in `/platform` → Hotels → *WhatsApp* badge / Edit → *Hotel's own keys*. The super admin can switch the shared number off per hotel there.
+
+MSG91, SMTP and Razorpay are always the hotel's own; the super admin adds them in `/platform` → hotel → *Hotel's own keys* (secrets in `hotel_integrations`, shown back only as `••••last4`). The owner switches things on in **Setup → Messages & payments** and **Setup → Online channels**.
 
 **WhatsApp / SMS / email.** Messages are queued in `notifications_outbox` and sent by the outbox worker, which runs inside the API every 30 s (`OUTBOX_IN_API=false` to turn that off and run `npm run outbox -- --watch` as its own PM2 process; `npm run outbox` does one pass). Temporary errors are retried 5 times (1, 5, 30, 120, 360 min); errors that cannot get better (template not approved, bad number) fail at once. The owner sees every message and its status in Setup → Messages & payments.
 
-Create these **Utility** templates in the hotel's WhatsApp Manager, language `en` (names and the order of `{{n}}` must match):
-
-| Template | Text |
-|---|---|
-| `booking_confirmation` | Dear {{1}}, your booking at {{2}} is confirmed. Booking ID: {{3}}. Check-in: {{4}}. Check-out: {{5}}. We look forward to hosting you. |
-| `checkin_welcome` | Welcome to {{2}}, {{1}}! You are in room {{3}}. Scan the QR code in your room to order food, ask for help or see your bill. Your PIN is {{4}}. |
-| `deposit_received` | Dear {{1}}, we have received your advance payment of {{2}} for booking {{3}} at {{4}}. Thank you. |
-| `room_checkout_alert` | Room {{1}} at {{2}} has just checked out. {{3}} |
+**WhatsApp templates are created by Wayinn.** Press *Create missing templates* (Platform → WhatsApp for the shared number; Setup → Messages & payments, or Platform → hotel, for a hotel's own number). Wayinn posts every template in `backend/src/lib/messages.js` to the WhatsApp Business Account as **Utility**, language from the settings (default `en`), with sample values; Meta usually approves in minutes. *Check status* shows approved / pending / rejected per template. The token needs the `whatsapp_business_management` permission. Every template keeps Meta's rules (no `{{n}}` at the start or end, each used once and in order) — a test checks this.
 
 For SMS (MSG91 Flow), register the same texts as DLT templates with variables `##var1##`, `##var2##`… and paste each flow/template id in the super-admin form.
 
@@ -153,7 +143,7 @@ OTA bookings show in Wayinn with the OTA's name as the source and the OTA refere
 
 The hotel's own WhatsApp number (the same one used for sending) also *receives*. Meta calls our webhook, `https://<your domain>/api/webhooks/whatsapp/<hotel id>`, for every incoming message. Each delivery is checked against the hotel's Meta **app secret** (`x-hub-signature-256`); unsigned calls are rejected.
 
-**Setup (super admin, `/platform` → hotel → Hotel's own keys):** add the *Webhook verify token* (any secret text) and the *Meta app secret*. Then in the hotel's Meta app → WhatsApp → Configuration: callback URL = the URL shown there, verify token = the same text, subscribe to **messages**. Create the new Utility templates (same style as the table above): `checkin_documents_request`, `hk_task_alert`, `maintenance_alert`.
+**Setup (super admin, `/platform` → hotel → Hotel's own keys):** add the *Webhook verify token* (any secret text) and the *Meta app secret*. Then in the hotel's Meta app → WhatsApp → Configuration: callback URL = the URL shown there, verify token = the same text, subscribe to **messages**. Templates: *Create missing templates* (see above).
 
 **Guest ID at check-in.**
 - Front desk clicks **Ask on WhatsApp** (guest profile or booking) → guest gets `checkin_documents_request` and replies with a photo / PDF of Aadhaar, passport, driving licence… (JPG, PNG, WebP or PDF, up to 10 MB).
@@ -172,3 +162,11 @@ The hotel's own WhatsApp number (the same one used for sending) also *receives*.
 **In:** PMS (rooms, rates, calendar, walk-ins, reservations, groups, check-in/out, early/late, room moves, cancellations, no-shows, deposits, refunds), guest profiles, folios & GST invoices, split/partial payments, restaurant POS (dine-in/takeaway/room service, variants, add-ons, stations, KOT print, complimentary, discounts), kitchen display with direct ESC/POS printing, QR guest portal, housekeeping & maintenance & lost-and-found, checkout alerts to staff phones, WhatsApp guest-ID capture, WhatsApp task alerts and DONE / FIXED replies for housekeeping and maintenance, staff & permissions, shift handover, owner dashboard & CSV reports, alerts & daily summary, WhatsApp / SMS / email messages, direct-booking page with Razorpay advance, channel-manager API and iCal links for OTAs, super-admin (onboarding, plans, limits, per-hotel keys, support login, data export).
 
 **Not built yet:** AI replies to guest enquiries, CSV import tools, offline mode, network (LAN / Wi-Fi) printers from the kitchen screen, iCal *import* (reading other sites' calendars), automatic refunds through Razorpay. Rates and room counts are not pushed to OTAs: the channel manager reads them from the API.
+
+### Assigning housekeeping and maintenance work
+
+Housekeeping and maintenance people are added in **Setup → Messages & payments → Housekeeping & maintenance on WhatsApp** (name, WhatsApp number, team). They have no login. On the Housekeeping page the *Assign* list shows the housekeeping team (Maintenance shows the maintenance team); the assigned person gets the task on WhatsApp and closes it by replying `DONE 101` / `FIXED 12`. An unassigned new task goes to the whole team.
+
+### Bills paid after checkout
+
+The owner can check a guest out with a balance (checkout → allow balance). The bill stays open and shows "Guest has checked out with ₹X still due". **Mark paid & close bill** records one payment for the whole balance (cash, UPI…, reference, note such as "paid to owner") and issues the final invoice, which closes the bill. Billing lists such bills with a *Mark paid & close* link.

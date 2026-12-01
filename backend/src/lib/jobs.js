@@ -45,9 +45,9 @@ export function startJobs() {
   // Google Hotels: hotels whose rates just changed every minute, everything (bookings, inventory) every 10 minutes.
   every(60_000, () => googleTick(), 'google sync (changes)');
   every(Number(process.env.GOOGLE_SYNC_MIN || 10) * 60_000, () => googleTick({ all: true }), 'google sync (all)');
-  const every = Number(process.env.NIGHT_AUDIT_INTERVAL_MIN || 30) * 60 * 1000;
+  const auditMs = Number(process.env.NIGHT_AUDIT_INTERVAL_MIN || 30) * 60 * 1000;
   setTimeout(() => autoNightAudit().catch(console.error), 10_000);
-  setInterval(() => autoNightAudit().catch(console.error), every);
+  setInterval(() => autoNightAudit().catch(console.error), auditMs);
   // WhatsApp / SMS / email delivery. Set OUTBOX_IN_API=false if a separate `npm run outbox -- --watch` runs instead.
   if (process.env.OUTBOX_IN_API !== 'false') {
     let busy = false;
