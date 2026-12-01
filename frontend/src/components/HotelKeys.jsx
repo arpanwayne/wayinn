@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { Field, Badge, useAction } from './ui.jsx';
-import { WhatsAppTemplates } from './WhatsAppSetup.jsx';
+import { WhatsAppTemplates, WhatsAppCheck } from './WhatsAppSetup.jsx';
 
 const P = { scope: 'platform' };
 const SECRETS = ['whatsapp_token', 'whatsapp_app_secret', 'whatsapp_verify_token', 'sms_auth_key', 'smtp_pass', 'razorpay_key_secret', 'razorpay_webhook_secret'];
@@ -62,6 +62,9 @@ export default function HotelKeys({ hotelId, onSaved }) {
         <div className="flex items-end gap-2 sm:col-span-3">
           <Field label="Send test (Meta hello_world)"><input className="input" placeholder="Mobile number" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></Field>
           <button className="btn-secondary" disabled={busy || !st.whatsapp || !testTo} onClick={() => run(() => api.post(`/platform/hotels/${hotelId}/integrations/test-whatsapp`, { to: testTo }, P), 'Test message sent')}>Send test</button>
+        </div>
+        <div className="sm:col-span-3">
+          <WhatsAppCheck path={`/platform/hotels/${hotelId}/whatsapp/check`} subscribePath={st.whatsapp_via === 'own' ? `/platform/hotels/${hotelId}/whatsapp/subscribe` : undefined} opts={P} disabled={!st.whatsapp} />
         </div>
         <div className="sm:col-span-3">
           {st.whatsapp_via === 'own'

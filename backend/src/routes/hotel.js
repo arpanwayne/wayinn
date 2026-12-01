@@ -10,6 +10,7 @@ import { badRequest, forbidden } from '../lib/errors.js';
 import { loadIntegrations, integrationStatus, randomToken, sha256, loadPlatformWhatsApp, whatsappSender, whatsappReady,
   maskedIntegrations, saveIntegrations, WHATSAPP_FIELDS } from '../lib/integrations.js';
 import { sendWhatsAppHello, whatsAppTemplateStatus, createWhatsAppTemplates, ProviderError } from '../lib/providers.js';
+import { checkWhatsApp, subscribeWhatsAppApp } from '../lib/whatsappCheck.js';
 import { TEMPLATES, normalizePhone } from '../lib/messages.js';
 import { query } from '../db.js';
 import { publicUrl } from '../config.js';
@@ -158,6 +159,22 @@ r.post('/hotel/whatsapp/templates', requirePerm('hotel.settings'), ownerOnly, as
   const rows = await providerCall(() => createWhatsAppTemplates(keys));
   await audit(req, 'hotel.whatsapp_templates_created', 'hotel', req.hotelId, { created: rows.filter((x) => x.created).map((x) => x.name) });
   res.json(rows);
+});
+
+r.get('/hotel/whatsapp/check', requirePerm('hotel.settings'), ownerOnly, async (req, res) => {
+  const keys = await whatsappSender(req.hotelId);
+  if (!keys) return res.json({ ok: false, checks: [{ key: 'keys', ok: false, label: 'Keys saved', detail: 'WhatsApp is not connected', fix: 'Add your phone number ID and access token, then Save.' }] });
+  // On the shared number only Wayne E Solutions can change things: show the result, not the Meta account details.
+  if (keys.via === 'shared') {
+    const r = await checkWhatsApp(keys);
+    return res.json({ ok: r.ok, checks: [{ key: 'shared', ok: r.ok, label: 'Shared Wayinn number', detail: r.ok ? 'Working' : 'Wayne E Solutions is fixing the shared number', fix: null }] });
+  }
+  res.json(await checkWhatsApp(keys, { webhookUrl: publicUrl(`/api/webhooks/whatsapp/${req.hotelId}`) }));
+});
+r.post('/hotel/whatsapp/subscribe', requirePerm('hotel.settings'), ownerOnly, async (req, res) => {
+  const out = await providerCall(async () => subscribeWhatsAppApp(await ownTemplateKeys(req.hotelId)));
+  await audit(req, 'hotel.whatsapp_subscribed', 'hotel', req.hotelId, {});
+  res.json(out);
 });
 
 // Channel-manager API key: shown once, only its hash is kept. Making a new one stops the old one.

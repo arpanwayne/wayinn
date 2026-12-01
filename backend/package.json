@@ -13,7 +13,8 @@
     "demo-data": "node scripts/demo-data.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "cleanup-demo": "node scripts/cleanup-demo.js",
-    "outbox": "node scripts/outbox-worker.js"
+    "outbox": "node scripts/outbox-worker.js",
+    "whatsapp": "node scripts/whatsapp.js"
   },
   "engines": {
     "node": ">=20"
