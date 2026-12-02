@@ -1,7 +1,7 @@
 // Senders for WhatsApp (Meta Cloud API), SMS (MSG91 flow) and email (SMTP).
 // Each returns { ref } on success and throws ProviderError on failure. `retry` says if trying again later can help.
 import nodemailer from 'nodemailer';
-import { TEMPLATES, renderText, templateCreateBody } from './messages.js';
+import { TEMPLATES, renderText, templateCreateBody, paramText } from './messages.js';
 
 export class ProviderError extends Error {
   constructor(message, retry = true) { super(message); this.retry = retry; }
@@ -21,7 +21,7 @@ export async function sendWhatsApp(integ, to, template, payload, fetchImpl = fet
     messaging_product: 'whatsapp', to, type: 'template',
     template: {
       name: template, language: { code: integ.whatsapp_language || 'en' },
-      components: [{ type: 'body', parameters: t.params(payload).map((v) => ({ type: 'text', text: String(v ?? '-') || '-' })) }],
+      components: [{ type: 'body', parameters: t.params(payload).map((v) => ({ type: 'text', text: paramText(v) })) }],
     },
   };
   return postWhatsApp(integ, body, fetchImpl);
@@ -38,9 +38,11 @@ export async function sendWhatsAppHello(integ, to, fetchImpl = fetch) {
     { guest_name: 'Wayinn test', hotel: 'Wayinn (test message)', ref: 'TEST', check_in: today, check_out: tomorrow }, fetchImpl);
 }
 
-/** Free-form reply. WhatsApp only allows this within 24 hours of the person's last message to the hotel. */
+/** Free-form reply. WhatsApp only allows this within 24 hours of the person's last message to the hotel. Max 4096 characters. */
 export async function sendWhatsAppText(integ, to, text, fetchImpl = fetch) {
-  return postWhatsApp(integ, { messaging_product: 'whatsapp', to, type: 'text', text: { body: String(text).slice(0, 1000) } }, fetchImpl);
+  let body = String(text);
+  if (body.length > 4096) body = `${body.slice(0, 4070)}\n… (list cut short)`;
+  return postWhatsApp(integ, { messaging_product: 'whatsapp', to, type: 'text', text: { body } }, fetchImpl);
 }
 
 export const MAX_DOC_BYTES = 10 * 1024 * 1024;

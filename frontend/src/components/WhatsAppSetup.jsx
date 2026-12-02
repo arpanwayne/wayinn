@@ -8,6 +8,9 @@ export const TEMPLATE_LABELS = {
   booking_confirmation: 'Booking confirmed (guest)', checkin_confirmation: 'Check-in confirmed (guest)', deposit_received: 'Advance received (guest)',
   checkin_documents_request: 'Ask guest for ID (guest)', hk_task_alert_v2: 'Housekeeping task (staff)', maintenance_alert_v2: 'Maintenance request (staff)',
   room_checkout_alert: 'Room checked out (staff)', rate_alert: 'Rate Guard alert (owner)', rate_alert_summary: 'Rate Guard summary (owner)',
+  owner_new_booking: 'New booking (owner)', owner_checkin_alert: 'Check-in (owner)', owner_checkout_alert: 'Check-out (owner)',
+  owner_booking_cancelled: 'Cancelled / no-show (owner)', owner_payment_alert: 'Payment received (owner)', owner_attention_alert: 'Needs attention (owner)',
+  owner_morning_summary: 'Morning report (owner)', owner_night_summary: 'Day-end report (owner)',
 };
 const TONE = { APPROVED: 'active', PENDING: 'trial', IN_APPEAL: 'trial', MISSING: 'cancelled', NOT_CREATED: 'cancelled', REJECTED: 'cancelled', PAUSED: 'past_due', DISABLED: 'cancelled' };
 

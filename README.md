@@ -66,6 +66,7 @@ Tests (end-to-end against a real database, after migrate + seed): `cd backend &&
 - **Alerts** (advisory, humans decide): overdue housekeeping, rooms not ready for arrivals, stuck/unbilled orders, missing room charges, overstays, unpaid checkouts, unusual discounts, repeated voids/refunds/cancellations.
 - **Guest ID documents on WhatsApp** and **housekeeping / maintenance on WhatsApp**: see "WhatsApp: guest documents and staff replies" below.
 - **Messages (WhatsApp / SMS / email)**: see "Messages, payments and OTAs" below.
+- **Owner on WhatsApp**: live alerts, morning / day-end reports and owner commands — see "Owner on WhatsApp" below.
 
 ## Rates, Rate Guard and Google Hotels
 
@@ -156,6 +157,17 @@ The hotel's own WhatsApp number (the same one used for sending) also *receives*.
 - A reply from a listed number closes the task in the app (room goes to *ready*, or *cleaning* + an inspection task if the hotel requires inspection) and is logged as done on WhatsApp by that person. Numbers that are not listed, or the wrong team, cannot close anything.
 - Checkout alerts keep working as before. A hotel that lists nobody falls back to the general staff alert numbers.
 - Staff who do have a login keep using the Housekeeping / Maintenance screens; both routes update the same tasks, so the front desk board is always current.
+
+## Owner on WhatsApp
+
+Setup → Messages & payments → **Owner on WhatsApp** (up to 5 owner numbers). Code: `backend/src/lib/owner.js`.
+
+- **Live alerts**, each with its own on/off: new booking (guest, dates, room type, amount, advance, source desk / OTA / website), check-in (room, nights, advance or not), check-out (bill total, paid, balance), cancel / no-show, payment received, big discount (≥ the hotel's `discount_alert_pct`, default 20%), bill line or payment voided, refund, high / urgent maintenance.
+  Alerts are read from `audit_logs` every 30 s (`OWNER_ALERTS_TICK_SEC`), so every path (front desk, booking page, channel manager, WhatsApp) is covered and a rolled-back action never alerts. `owner_alert_log` makes each alert go out once even with several API processes. Only events after the owner numbers were saved, and from the last 15 minutes, are sent.
+- **Reports**: morning (default 08:00) and day-end (default 22:00), times in Setup, hotel timezone. Sent once a day, up to 2 hours late if the server was down at that time. "Send … now" buttons for testing.
+- **Commands**: the owner sends `STATUS`, `ROOMS`, `HK`, `MAINT`, `KITCHEN`, `TODAY`, `CASH` (or `HELP`) to the hotel's WhatsApp number and gets an instant reply. Only the owner numbers get answers. On the shared Wayinn number the reply goes to the hotel that last messaged that owner (so send a test report first).
+- Alerts and reports are WhatsApp templates (`owner_*`): on a hotel's own number press **Create missing templates** once and wait for Meta's approval. Command replies are free text (allowed because the owner just wrote).
+- Set `OWNER_ALERT_JOBS=false` on extra API instances if you want only one to run these jobs (safe either way).
 
 ## What's in / what's next
 

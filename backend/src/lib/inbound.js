@@ -2,12 +2,14 @@
 //  - a guest sends a photo / PDF of an ID  → saved as a guest document, matched to the guest by phone number
 //  - housekeeping / maintenance reply "DONE 101" / "FIXED 12" → the task is closed
 //  - the owner replies "YES K7P2" / "NO K7P2" / "YES ALL" to a Rate Guard alert → the rate is approved / skipped
+//  - the owner sends STATUS / ROOMS / HK / MAINT / KITCHEN / TODAY / CASH → an instant report (lib/owner.js)
 // Anything else is ignored. `deps` lets tests swap the network calls.
 import { one, tx } from '../db.js';
 import { downloadWhatsAppMedia, sendWhatsAppText, ProviderError } from './providers.js';
 import { normalizePhone } from './messages.js';
 import { parseReply } from './rateguard/rules.js';
 import { loadConfig, decide, decideAll, isApprover } from './rateguard/engine.js';
+import { ownerConfig, isOwnerPhone, parseOwnerCommand, ownerCommandText } from './owner.js';
 
 export const DOC_MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 
@@ -150,6 +152,21 @@ async function rateGuardReply(hotel, integ, msg, deps) {
   return 'rate_guard_reply';
 }
 
+/** Owner commands, only from the owner numbers in Setup (other people get no hotel data). */
+async function ownerCommand(hotel, integ, msg, deps) {
+  const cmd = parseOwnerCommand(msg.text?.body);
+  if (!cmd) return 'ignored';
+  const cfg = ownerConfig(hotel);
+  if (!cfg.commands || !isOwnerPhone(cfg, msg.from)) return 'ignored';
+  let text;
+  try { text = await ownerCommandText(hotel, cmd); } catch (e) {
+    console.error(`owner command ${cmd} failed:`, e.message);
+    text = 'Sorry, that report could not be made right now. Please try again in a minute.';
+  }
+  await reply(integ, msg.from, text, deps);
+  return 'owner_command';
+}
+
 /** Process one webhook delivery. Returns a count per outcome (used by tests and logs). */
 export async function processWhatsAppWebhook(hotel, integ, body, deps = {}) {
   const result = {};
@@ -162,8 +179,10 @@ export async function processWhatsAppWebhook(hotel, integ, body, deps = {}) {
       for (const msg of v.messages || []) {
         if (['image', 'document'].includes(msg.type)) bump(await saveDocument(hotel, integ, msg, names[msg.from], deps));
         else if (msg.type === 'text') {
-          const rg = await rateGuardReply(hotel, integ, msg, deps);
-          bump(rg === 'ignored' ? await staffCommand(hotel, integ, msg, deps) : rg);
+          let out = await ownerCommand(hotel, integ, msg, deps);
+          if (out === 'ignored') out = await rateGuardReply(hotel, integ, msg, deps);
+          if (out === 'ignored') out = await staffCommand(hotel, integ, msg, deps);
+          bump(out);
         }
         else bump('ignored');
       }

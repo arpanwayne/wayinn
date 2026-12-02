@@ -83,6 +83,83 @@ function Connected({ on, children }) {
   );
 }
 
+// Same keys as OWNER_EVENTS in backend/src/lib/owner.js.
+const OWNER_EVENTS = [
+  ['new_booking', 'New booking (desk, OTA, website)'], ['checkin', 'Check-in'], ['checkout', 'Check-out'],
+  ['cancel', 'Booking cancelled / no-show'], ['payment', 'Payment received (advance or final)'], ['discount', 'Big discount'],
+  ['void', 'Bill line or payment voided'], ['refund', 'Refund'], ['maintenance', 'Urgent maintenance'],
+];
+const OWNER_COMMANDS = [['STATUS', 'full live summary'], ['ROOMS', 'occupied, ready, to clean, out of order'], ['HK', 'pending cleaning, who has it'],
+  ['MAINT', 'open maintenance, urgent first'], ['KITCHEN', "today's orders"], ['TODAY', 'arrivals and departures'], ['CASH', "today's collection, unpaid bills"]];
+
+function ownerForm(s) {
+  const o = s.owner_alerts || {};
+  return {
+    phones: (o.phones || []).join('\n'),
+    events: Object.fromEntries(OWNER_EVENTS.map(([k]) => [k, o.events?.[k] !== false])),
+    morning_summary: o.morning_summary !== false, morning_time: o.morning_time || '08:00',
+    night_summary: o.night_summary !== false, night_time: o.night_time || '22:00',
+    commands: o.commands !== false,
+  };
+}
+const ownerBody = (o) => ({
+  phones: o.phones.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean), events: o.events,
+  morning_summary: o.morning_summary, morning_time: o.morning_time, night_summary: o.night_summary, night_time: o.night_time, commands: o.commands,
+});
+
+/** Owner on WhatsApp: live alerts, the two daily reports and commands. Saved with the rest of this page. */
+function OwnerWhatsApp({ o, set, discountPct, saved }) {
+  const [run, busy] = useAction();
+  const up = (patch) => set({ ...o, ...patch });
+  const test = (kind) => run(() => api.post('/hotel/owner-alerts/test', { kind }),
+    kind === 'morning' ? 'Morning report queued for the owner numbers' : 'Day-end report queued for the owner numbers').catch(() => {});
+  return (
+    <div className="card p-4">
+      <h2>Owner on WhatsApp</h2>
+      <p className="mb-3 text-xs text-ink-500">The owner gets a WhatsApp message on every event switched on below, a morning and a day-end report, and can ask for live figures by sending one word to the hotel's WhatsApp number. Messages go from your own number, or from the Wayinn number until you connect yours.</p>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Owner WhatsApp numbers (one per line, max 5)">
+          <textarea className="input" rows={3} placeholder={'98765 43210'} value={o.phones} onChange={(e) => up({ phones: e.target.value })} />
+        </Field>
+        <div className="sm:col-span-2">
+          <div className="mb-1 text-xs font-semibold text-ink-500">Live alerts — switch off what you don't need, so a busy day does not fill the phone</div>
+          <div className="grid gap-1.5 sm:grid-cols-2">
+            {OWNER_EVENTS.map(([k, l]) => (
+              <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={o.events[k]} onChange={(e) => up({ events: { ...o.events, [k]: e.target.checked } })} />
+                {l}{k === 'discount' && <span className="text-xs text-ink-500">({discountPct}% or more)</span>}{k === 'maintenance' && <span className="text-xs text-ink-500">(high or urgent)</span>}</label>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={o.morning_summary} onChange={(e) => up({ morning_summary: e.target.checked })} /> Morning report</label>
+          <input type="time" className="input" value={o.morning_time} disabled={!o.morning_summary} onChange={(e) => up({ morning_time: e.target.value })} />
+          <p className="text-xs text-ink-500">Today's arrivals and departures, vacant rooms ready and to clean, pending housekeeping, open maintenance.</p>
+        </div>
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={o.night_summary} onChange={(e) => up({ night_summary: e.target.checked })} /> Day-end report</label>
+          <input type="time" className="input" value={o.night_time} disabled={!o.night_summary} onChange={(e) => up({ night_time: e.target.value })} />
+          <p className="text-xs text-ink-500">Today's revenue (rooms / food / other), collection, unpaid bills, occupancy, restaurant orders, items needing attention.</p>
+        </div>
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={o.commands} onChange={(e) => up({ commands: e.target.checked })} /> Reply to owner commands</label>
+          <div className="rounded-lg bg-ink-50 p-2 text-xs">
+            {OWNER_COMMANDS.map(([c, d]) => <div key={c}><b>{c}</b> — {d}</div>)}
+          </div>
+          <p className="text-xs text-ink-500">Only the numbers above get an answer.</p>
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button className="btn-secondary btn-sm" disabled={busy || !saved} onClick={() => test('morning')}>Send morning report now</button>
+        <button className="btn-secondary btn-sm" disabled={busy || !saved} onClick={() => test('night')}>Send day-end report now</button>
+        {!saved && <span className="text-xs text-amber-600">Save the owner numbers first.</span>}
+      </div>
+      <p className="mt-2 text-xs text-ink-500">With your own WhatsApp number, press "Create missing templates" above once so Meta approves the owner messages.</p>
+    </div>
+  );
+}
+
 export function MessagesPayments() {
   const hotel = useApi('/hotel');
   const integ = useApi('/hotel/integrations');
@@ -101,6 +178,7 @@ export function MessagesPayments() {
       contacts: s.staff_contacts || [],
       deposit_mode: s.online_deposit?.mode || 'off',
       deposit_percent: s.online_deposit?.percent || 25,
+      owner: ownerForm(s),
     });
   }, [hotel.data]);
   if (!f || !integ.data) return <Loading />;
@@ -114,6 +192,7 @@ export function MessagesPayments() {
         notifications: f.notifications, staff_alert_phones: phones, staff_alert_channel: f.staff_alert_channel, checkout_alert: f.checkout_alert,
         team_alerts: f.team_alerts, staff_contacts: f.contacts.filter((c) => c.name.trim() && c.phone.trim()).map((c) => ({ name: c.name.trim(), phone: c.phone.trim(), team: c.team })),
         online_deposit: { mode: f.deposit_mode, percent: Number(f.deposit_percent) || 25 },
+        owner_alerts: ownerBody(f.owner),
       },
     });
     hotel.reload();
@@ -141,6 +220,9 @@ export function MessagesPayments() {
           ))}
         </div>
       </div>
+
+      <OwnerWhatsApp o={f.owner} set={(owner) => setF({ ...f, owner })} discountPct={hotel.data.settings?.discount_alert_pct ?? 20}
+        saved={!!hotel.data.settings?.owner_alerts?.phones?.length} />
 
       <div className="card p-4">
         <h2>Housekeeping & maintenance alerts</h2>
