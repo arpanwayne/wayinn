@@ -257,7 +257,7 @@ async function hotelTemplateKeys(id) {
   if (!own.whatsapp_waba_id) throw badRequest('Add the WhatsApp Business Account ID first');
   return own;
 }
-const templateRows = (status) => Object.keys(TEMPLATES).map((name) => ({ name, status: status[name]?.status || 'MISSING', error: status[name]?.reason || null }));
+const templateRows = (status) => Object.keys(TEMPLATES).map((name) => ({ name, status: status[name]?.status || 'MISSING', error: (status[name]?.reason && status[name].reason !== 'NONE') ? status[name].reason : null }));
 const providerCall = async (fn) => {
   try { return await fn(); } catch (e) { if (e instanceof ProviderError) throw badRequest(e.message); throw e; }
 };
