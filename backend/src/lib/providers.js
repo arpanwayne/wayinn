@@ -131,7 +131,7 @@ export async function whatsAppTemplateStatus(keys, fetchImpl = fetch) {
   for (let page = 0; path && page < 20; page++) {
     const data = await graphGet(keys, path, fetchImpl);
     for (const t of data.data || []) {
-      if (!out[t.name] || t.language === (keys.whatsapp_language || 'en')) out[t.name] = { status: t.status, language: t.language, reason: t.rejected_reason || null };
+      if (!out[t.name] || t.language === (keys.whatsapp_language || 'en')) out[t.name] = { status: t.status, language: t.language, reason: t.rejected_reason && t.rejected_reason !== 'NONE' ? t.rejected_reason : null };
     }
     const next = data.paging?.next;
     path = next ? next.replace(/^https:\/\/graph\.facebook\.com\/v[\d.]+/, '') : null;

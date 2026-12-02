@@ -17,11 +17,14 @@ export const TEMPLATES = {
     sample: ['Rahul Sharma', 'Hotel Platinum Inn', 'WI-1042', '05 Dec 2026', '07 Dec 2026'],
     text: 'Dear {{1}}, your booking at {{2}} is confirmed. Booking ID: {{3}}. Check-in: {{4}}. Check-out: {{5}}. We look forward to hosting you.',
   },
-  checkin_welcome: {
+  // v2: Meta rejected v1 (it carried the portal PIN, which Meta treats as an authentication code, not a utility
+  // message) and a rejected template cannot be edited. The guest signs in to the room QR portal with the PIN from
+  // the desk or the last 4 digits of their mobile number, so the message points there instead of sending the PIN.
+  checkin_welcome_v2: {
     audience: 'guest', subject: (p) => `Welcome to ${p.hotel}`,
-    params: (p) => [p.hotel, p.guest_name, p.room, p.pin],
-    sample: ['Hotel Platinum Inn', 'Rahul', '204', '4821'],
-    text: 'Welcome to {{1}}, {{2}}! You are in room {{3}}. Scan the QR code in your room to order food, ask for help or see your bill. Your PIN is {{4}}. Enjoy your stay.',
+    params: (p) => [p.guest_name, p.hotel, p.room],
+    sample: ['Rahul', 'Hotel Platinum Inn', '204'],
+    text: 'Dear {{1}}, you are now checked in at {{2}}, room {{3}}. Scan the QR code in your room for service requests and your bill; sign in with the last 4 digits of your mobile number. Have a pleasant stay.',
   },
   deposit_received: {
     audience: 'guest', subject: (p) => `Payment received — ${p.ref}`,

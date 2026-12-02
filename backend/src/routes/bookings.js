@@ -471,7 +471,7 @@ r.post('/stays/:id/checkin', requirePerm('bookings.checkin'), async (req, res) =
   }), req.body || {});
   const stay = await checkIn(req, idParam(req.params.id), b);
   const g = await one('SELECT full_name, phone, email FROM guests WHERE id = $1', [stay.guest_id]);
-  await queueNotification(req.hotelId, g, 'checkin_welcome', { hotel: req.hotel.name, room: stay.room_number, pin: stay.portal_pin });
+  await queueNotification(req.hotelId, g, 'checkin_welcome_v2', { hotel: req.hotel.name, room: stay.room_number });
   res.json(stay);
 });
 
