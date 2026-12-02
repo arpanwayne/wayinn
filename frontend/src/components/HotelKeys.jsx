@@ -8,7 +8,7 @@ import { WhatsAppTemplates } from './WhatsAppSetup.jsx';
 const P = { scope: 'platform' };
 const SECRETS = ['whatsapp_token', 'whatsapp_app_secret', 'whatsapp_verify_token', 'sms_auth_key', 'smtp_pass', 'razorpay_key_secret', 'razorpay_webhook_secret'];
 const PLAIN = ['whatsapp_phone_number_id', 'whatsapp_waba_id', 'whatsapp_language', 'smtp_host', 'smtp_user', 'email_from', 'razorpay_key_id'];
-const TEMPLATES = [['booking_confirmation', 'Booking confirmed'], ['checkin_welcome_v2', 'Check-in welcome'], ['deposit_received', 'Advance received'], ['room_checkout_alert', 'Room checked out (staff)'],
+const TEMPLATES = [['booking_confirmation', 'Booking confirmed'], ['checkin_confirmation', 'Check-in confirmed'], ['deposit_received', 'Advance received'], ['room_checkout_alert', 'Room checked out (staff)'],
   ['checkin_documents_request', 'Ask guest for ID'], ['hk_task_alert', 'New housekeeping task (staff)'], ['maintenance_alert', 'New maintenance request (staff)']];
 
 export default function HotelKeys({ hotelId, onSaved }) {

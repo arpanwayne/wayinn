@@ -17,14 +17,14 @@ export const TEMPLATES = {
     sample: ['Rahul Sharma', 'Hotel Platinum Inn', 'WI-1042', '05 Dec 2026', '07 Dec 2026'],
     text: 'Dear {{1}}, your booking at {{2}} is confirmed. Booking ID: {{3}}. Check-in: {{4}}. Check-out: {{5}}. We look forward to hosting you.',
   },
-  // v2: Meta rejected v1 (it carried the portal PIN, which Meta treats as an authentication code, not a utility
-  // message) and a rejected template cannot be edited. The guest signs in to the room QR portal with the PIN from
-  // the desk or the last 4 digits of their mobile number, so the message points there instead of sending the PIN.
-  checkin_welcome_v2: {
-    audience: 'guest', subject: (p) => `Welcome to ${p.hotel}`,
-    params: (p) => [p.guest_name, p.hotel, p.room],
-    sample: ['Rahul', 'Hotel Platinum Inn', '204'],
-    text: 'Dear {{1}}, you are now checked in at {{2}}, room {{3}}. Scan the QR code in your room for service requests and your bill; sign in with the last 4 digits of your mobile number. Have a pleasant stay.',
+  // Meta rejected checkin_welcome (portal PIN) and checkin_welcome_v2 (portal sign-in hint) as "incorrect
+  // category" for Utility, and rejected templates cannot be edited. This one is a plain transaction
+  // confirmation, written like booking_confirmation (which Meta approved): no greeting copy, no login details.
+  checkin_confirmation: {
+    audience: 'guest', subject: (p) => `Check-in confirmed — ${p.hotel}`,
+    params: (p) => [p.guest_name, p.hotel, p.room, p.ref, fmt(p.check_out)],
+    sample: ['Rahul Sharma', 'Hotel Platinum Inn', '204', 'WI-1042', '07 Dec 2026'],
+    text: 'Dear {{1}}, your check-in at {{2}} is confirmed. Room: {{3}}. Booking ID: {{4}}. Check-out: {{5}}. For any help during your stay, please contact the front desk.',
   },
   deposit_received: {
     audience: 'guest', subject: (p) => `Payment received — ${p.ref}`,

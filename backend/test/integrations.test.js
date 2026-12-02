@@ -154,12 +154,12 @@ test('guest messages are queued, sent, retried and skipped', async () => {
   assert.equal(q.provider_ref, 'wamid.TEST');
 
   // A permanent error → failed, not retried
-  await pool.query(`INSERT INTO notifications_outbox (hotel_id, channel, recipient, template, payload) VALUES (1,'whatsapp','919800000000','checkin_welcome_v2','{}')`);
+  await pool.query(`INSERT INTO notifications_outbox (hotel_id, channel, recipient, template, payload) VALUES (1,'whatsapp','919800000000','checkin_confirmation','{}')`);
   out = await processOutbox({ deps: { whatsapp: async () => { throw new ProviderError('Template not approved', false); } } });
   assert.equal(out.failed, 1);
 
   // A channel without keys → skipped (strict: no shared number)
-  await pool.query(`INSERT INTO notifications_outbox (hotel_id, channel, recipient, template, payload) VALUES (1,'sms','919800000000','checkin_welcome_v2','{}')`);
+  await pool.query(`INSERT INTO notifications_outbox (hotel_id, channel, recipient, template, payload) VALUES (1,'sms','919800000000','checkin_confirmation','{}')`);
   out = await processOutbox();
   assert.equal(out.skipped, 1);
 
