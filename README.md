@@ -66,7 +66,7 @@ Tests (end-to-end against a real database, after migrate + seed): `cd backend &&
 - **Alerts** (advisory, humans decide): overdue housekeeping, rooms not ready for arrivals, stuck/unbilled orders, missing room charges, overstays, unpaid checkouts, unusual discounts, repeated voids/refunds/cancellations.
 - **Guest ID documents on WhatsApp** and **housekeeping / maintenance on WhatsApp**: see "WhatsApp: guest documents and staff replies" below.
 - **Messages (WhatsApp / SMS / email)**: see "Messages, payments and OTAs" below.
-- **Owner on WhatsApp**: live alerts, morning / day-end reports and owner commands — see "Owner on WhatsApp" below.
+- **Owner on WhatsApp**: live alerts, morning / day-end reports and owner commands — see "Owner on WhatsApp" below and `docs/HANDOVER-owner-whatsapp.md`.
 
 ## Rates, Rate Guard and Google Hotels
 
