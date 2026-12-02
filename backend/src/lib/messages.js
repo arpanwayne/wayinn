@@ -38,13 +38,15 @@ export const TEMPLATES = {
     sample: ['Rahul Sharma', 'Hotel Platinum Inn'],
     text: 'Dear {{1}}, welcome to {{2}}. To complete your check-in, please send a clear photo of your ID (Aadhaar, passport, driving licence or voter ID) as a reply on this WhatsApp chat. Thank you.',
   },
-  hk_task_alert: {
+  // _v2: the hk_task_alert / maintenance_alert on the shared Meta account were made from older text with a
+  // different number of values (#132000), and an approved template's body cannot be changed in place.
+  hk_task_alert_v2: {
     audience: 'staff', subject: (p) => `Housekeeping: room ${p.room}`,
     params: (p) => [p.task, p.room, p.hotel, p.priority, p.note || '-', p.room],
     sample: ['cleaning', '204', 'Hotel Platinum Inn', 'normal', 'Guest checked out', '204'],
     text: 'Housekeeping: {{1}} for room {{2}} at {{3}}. Priority: {{4}}. Note: {{5}}. Reply DONE {{6}} when finished.',
   },
-  maintenance_alert: {
+  maintenance_alert_v2: {
     audience: 'staff', subject: (p) => `Maintenance: ${p.title}`,
     params: (p) => [p.title, p.room, p.hotel, p.priority, p.id],
     sample: ['AC not cooling', 'room 204', 'Hotel Platinum Inn', 'high', '12'],

@@ -6,7 +6,7 @@ import { Field, Badge, useAction } from './ui.jsx';
 
 export const TEMPLATE_LABELS = {
   booking_confirmation: 'Booking confirmed (guest)', checkin_confirmation: 'Check-in confirmed (guest)', deposit_received: 'Advance received (guest)',
-  checkin_documents_request: 'Ask guest for ID (guest)', hk_task_alert: 'Housekeeping task (staff)', maintenance_alert: 'Maintenance request (staff)',
+  checkin_documents_request: 'Ask guest for ID (guest)', hk_task_alert_v2: 'Housekeeping task (staff)', maintenance_alert_v2: 'Maintenance request (staff)',
   room_checkout_alert: 'Room checked out (staff)', rate_alert: 'Rate Guard alert (owner)', rate_alert_summary: 'Rate Guard summary (owner)',
 };
 const TONE = { APPROVED: 'active', PENDING: 'trial', IN_APPEAL: 'trial', MISSING: 'cancelled', NOT_CREATED: 'cancelled', REJECTED: 'cancelled', PAUSED: 'past_due', DISABLED: 'cancelled' };
@@ -82,7 +82,7 @@ export function SharedWhatsApp() {
       <div className="text-xs text-ink-500">For staff replies (DONE / FIXED) and guest ID photos: in Wayne E Solutions' Meta app → WhatsApp → Configuration set the callback URL to <code className="break-all">{saved.webhook_url}</code>, the verify token above, and subscribe to <b>messages</b>.</div>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div className="flex items-end gap-2">
-          <Field label="Send test (Meta hello_world)"><input className="input" placeholder="Mobile number" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></Field>
+          <Field label="Send test (booking confirmation template)"><input className="input" placeholder="Mobile number" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></Field>
           <button className="btn-secondary" disabled={busy || !saved.ready || !testTo} onClick={() => run(() => api.post('/platform/whatsapp/test', { to: testTo }, P), 'Test message sent')}>Send test</button>
         </div>
         <button className="btn-primary" disabled={busy} onClick={save}>Save</button>

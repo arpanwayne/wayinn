@@ -71,8 +71,8 @@ r.post('/housekeeping/tasks', requirePerm('hk.manage'), async (req, res) => {
   await audit(req, 'hk.task_created', 'hk_task', t.id, { room_id: b.room_id, type: b.task_type, assignee: who?.name });
   const alert = { task: b.task_type.replace(/_/g, ' '), room: room.number, hotel: req.hotel.name, priority: b.priority, note: b.notes };
   // Assigned: only that person is messaged. Unassigned: the whole housekeeping team, as before.
-  t.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'hk_task_alert', alert)
-    : await queueTeamAlert(req.hotelId, 'housekeeping', 'hk_task_alert', alert);
+  t.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'hk_task_alert_v2', alert)
+    : await queueTeamAlert(req.hotelId, 'housekeeping', 'hk_task_alert_v2', alert);
   res.status(201).json(t);
 });
 
@@ -146,7 +146,7 @@ r.patch('/housekeeping/tasks/:id', requirePerm('hk.manage', 'hk.work'), async (r
     return row;
   });
   if (out.notify) {
-    out.alerted = await queueToStaffPhone(req.hotelId, out.assignee_phone, 'hk_task_alert',
+    out.alerted = await queueToStaffPhone(req.hotelId, out.assignee_phone, 'hk_task_alert_v2',
       { task: out.task_type.replace(/_/g, ' '), room: out.room_number, hotel: req.hotel.name, priority: out.priority, note: out.notes });
   }
   delete out.notify;
@@ -203,8 +203,8 @@ r.post('/maintenance', requirePerm('maintenance.manage'), async (req, res) => {
   });
   const rm = m.room_id ? await one('SELECT number FROM rooms WHERE id = $1', [m.room_id]) : null;
   const alert = { title: m.title, room: rm ? `room ${rm.number}` : 'common area', hotel: req.hotel.name, priority: m.priority, id: m.id };
-  m.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'maintenance_alert', alert)
-    : await queueTeamAlert(req.hotelId, 'maintenance', 'maintenance_alert', alert);
+  m.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'maintenance_alert_v2', alert)
+    : await queueTeamAlert(req.hotelId, 'maintenance', 'maintenance_alert_v2', alert);
   res.status(201).json(m);
 });
 
@@ -244,7 +244,7 @@ r.patch('/maintenance/:id', requirePerm('maintenance.manage', 'maintenance.work'
   });
   if (m.notify) {
     const rm = m.room_id ? await one('SELECT number FROM rooms WHERE id = $1', [m.room_id]) : null;
-    m.alerted = await queueToStaffPhone(req.hotelId, who.phone, 'maintenance_alert',
+    m.alerted = await queueToStaffPhone(req.hotelId, who.phone, 'maintenance_alert_v2',
       { title: m.title, room: rm ? `room ${rm.number}` : 'common area', hotel: req.hotel.name, priority: m.priority, id: m.id });
   }
   delete m.notify;

@@ -96,10 +96,10 @@ test('super admin keys are masked; hotel staff only see connected / not connecte
   // Front desk cannot see integrations
   res = await call('GET', '/api/hotel/integrations', null, tok.frontdesk);
   assert.equal(res.status, 403);
-  // Test message through Meta's hello_world template
+  // Test message through Wayinn's booking_confirmation template
   res = await call('POST', '/api/platform/hotels/1/integrations/test-whatsapp', { to: '9876543210' }, platformTok);
   assert.equal(res.status, 200, JSON.stringify(res.data));
-  assert.equal(outside.at(-1).body.template.name, 'hello_world');
+  assert.equal(outside.at(-1).body.template.name, 'booking_confirmation');
   assert.equal(outside.at(-1).body.to, '919876543210');
 });
 
