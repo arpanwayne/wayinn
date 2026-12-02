@@ -13,6 +13,8 @@ import { sendWhatsAppHello, whatsAppTemplateStatus, createWhatsAppTemplates, Pro
 import { TEMPLATES, normalizePhone } from '../lib/messages.js';
 import { query } from '../db.js';
 import { publicUrl } from '../config.js';
+import { OWNER_EVENTS, TIME_RE, ownerConfig, summaryMessage } from '../lib/owner.js';
+import { queueToPhones } from '../lib/notify.js';
 
 const r = Router();
 r.use('/hotel', requireStaff);
@@ -64,6 +66,14 @@ const settingsSchema = z.object({
       team: z.enum(['housekeeping', 'maintenance']),
     })).max(20).optional(),
     team_alerts: z.boolean().optional(),
+    // Owner on WhatsApp: live alerts (each can be switched off), morning / day-end summaries, and commands.
+    owner_alerts: z.object({
+      phones: z.array(z.string().trim().regex(/^\+?[0-9 -]{8,16}$/, 'Phone numbers only')).max(5).default([]),
+      events: z.object(Object.fromEntries(Object.keys(OWNER_EVENTS).map((k) => [k, z.boolean()]))).partial().default({}),
+      morning_summary: z.boolean().default(true), morning_time: z.string().regex(TIME_RE, 'Time like 08:00').default('08:00'),
+      night_summary: z.boolean().default(true), night_time: z.string().regex(TIME_RE, 'Time like 22:00').default('22:00'),
+      commands: z.boolean().default(true),
+    }).optional(),
     // Advance payment on the public booking page (Razorpay).
     online_deposit: z.object({ mode: z.enum(['off', 'first_night', 'percent', 'full']), percent: z.number().int().min(1).max(100).default(25) }).optional(),
   }).partial().optional(),
@@ -82,6 +92,15 @@ r.put('/hotel', requirePerm('hotel.settings'), async (req, res) => {
     body.state_code = gstState;
   }
   const { settings, ...cols } = body;
+  if (settings?.owner_alerts) {
+    const o = settings.owner_alerts;
+    const bad = o.phones.find((p) => !normalizePhone(p));
+    if (bad) throw badRequest(`Owner WhatsApp number "${bad}" is not a valid mobile number`);
+    o.phones = [...new Set(o.phones.map(normalizePhone))];
+    // Alerts start from the moment numbers are added: older events are never sent.
+    const before = req.hotel.settings?.owner_alerts || {};
+    o.enabled_at = o.phones.length ? (before.phones?.length && before.enabled_at ? before.enabled_at : new Date().toISOString()) : null;
+  }
   const sets = [];
   const vals = [];
   for (const [k, v] of Object.entries(cols)) { vals.push(v === '' ? null : v); sets.push(`${k} = $${vals.length}`); }
@@ -158,6 +177,16 @@ r.post('/hotel/whatsapp/templates', requirePerm('hotel.settings'), ownerOnly, as
   const rows = await providerCall(() => createWhatsAppTemplates(keys));
   await audit(req, 'hotel.whatsapp_templates_created', 'hotel', req.hotelId, { created: rows.filter((x) => x.created).map((x) => x.name) });
   res.json(rows);
+});
+
+// Owner on WhatsApp: send the morning or day-end summary now, to check the numbers and the templates.
+r.post('/hotel/owner-alerts/test', requirePerm('hotel.settings'), async (req, res) => {
+  const { kind } = parse(z.object({ kind: z.enum(['morning', 'night']).default('morning') }), req.body || {});
+  const cfg = ownerConfig(req.hotel);
+  if (!cfg.phones.length) throw badRequest('Add and save at least one owner WhatsApp number first');
+  const queued = await queueToPhones(req.hotelId, cfg.phones, ...(await summaryMessage(req.hotel, kind)));
+  await audit(req, 'hotel.owner_summary_test', 'hotel', req.hotelId, { kind, queued });
+  res.json({ queued, phones: cfg.phones });
 });
 
 // Channel-manager API key: shown once, only its hash is kept. Making a new one stops the old one.

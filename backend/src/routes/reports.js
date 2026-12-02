@@ -40,7 +40,7 @@ const out = (req, res, name, rows) => (req.query.format === 'csv' ? sendCsv(res,
 // ---------------------------------------------------------------
 // Owner dashboard
 // ---------------------------------------------------------------
-async function dashboardData(req) {
+export async function dashboardData(req) {
   const today = hotelToday(req.hotel.timezone);
   const monthStart = today.slice(0, 8) + '01';
   const h = req.hotelId;

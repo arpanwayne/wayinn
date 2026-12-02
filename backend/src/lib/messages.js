@@ -70,7 +70,60 @@ export const TEMPLATES = {
     sample: ['204', 'Hotel Platinum Inn', 'Next guest arrives today.'],
     text: 'Room {{1}} at {{2}} has just checked out. Note: {{3}} Thank you.',
   },
+
+  // ---- Owner (Setup → Messages & payments → Owner on WhatsApp). Sent to the owner numbers only. ----
+  owner_new_booking: {
+    audience: 'staff', subject: (p) => `New booking ${p.ref} — ${p.hotel}`,
+    params: (p) => [p.hotel, p.guest, p.dates, p.rooms, p.amount, p.advance, p.source, p.ref],
+    sample: ['Hotel Platinum Inn', 'Rahul Sharma', '05 Dec to 07 Dec 2026 (2 nights)', '1 x Deluxe', 'Rs. 5,000 + GST', 'Rs. 1,000 received', 'Front desk (walk-in)', 'WI-1042'],
+    text: 'New booking at {{1}}. Guest: {{2}}. Stay: {{3}}. Rooms: {{4}}. Amount: {{5}}. Advance: {{6}}. Source: {{7}}. Booking ID: {{8}}. Open Bookings in Wayinn for the details.',
+  },
+  owner_checkin_alert: {
+    audience: 'staff', subject: (p) => `Check-in: room ${p.room} — ${p.hotel}`,
+    params: (p) => [p.hotel, p.guest, p.room, p.nights, p.advance, p.ref],
+    sample: ['Hotel Platinum Inn', 'Rahul Sharma', '204', '2 nights', 'Rs. 1,000 received', 'WI-1042'],
+    text: 'Check-in at {{1}}: {{2}} has checked in to room {{3}} for {{4}}. Advance: {{5}}. Booking ID: {{6}}. Sent by Wayinn.',
+  },
+  owner_checkout_alert: {
+    audience: 'staff', subject: (p) => `Check-out: room ${p.room} — ${p.hotel}`,
+    params: (p) => [p.hotel, p.guest, p.room, p.total, p.paid, p.balance],
+    sample: ['Hotel Platinum Inn', 'Rahul Sharma', '204', 'Rs. 5,600', 'Rs. 5,600', 'Rs. 0 (fully paid)'],
+    text: 'Check-out at {{1}}: {{2}} has checked out of room {{3}}. Bill total: {{4}}. Paid: {{5}}. Balance due: {{6}}. Sent by Wayinn.',
+  },
+  owner_booking_cancelled: {
+    audience: 'staff', subject: (p) => `Booking ${p.ref} ${p.what} — ${p.hotel}`,
+    params: (p) => [p.hotel, p.ref, p.guest, p.dates, p.what, p.reason],
+    sample: ['Hotel Platinum Inn', 'WI-1042', 'Rahul Sharma', '05 Dec to 07 Dec 2026', 'cancelled', 'Plans changed'],
+    text: 'Booking update at {{1}}: booking {{2}} for {{3}} ({{4}}) has been {{5}}. Reason: {{6}}. Sent by Wayinn.',
+  },
+  owner_payment_alert: {
+    audience: 'staff', subject: (p) => `Payment ${p.amount} — ${p.hotel}`,
+    params: (p) => [p.hotel, p.amount, p.kind, p.guest, p.detail, p.method, p.by],
+    sample: ['Hotel Platinum Inn', 'Rs. 2,500', 'advance', 'Rahul Sharma', 'room 204, booking WI-1042', 'UPI', 'Reception'],
+    text: 'Payment received at {{1}}: {{2}} as {{3}} from {{4}} ({{5}}). Method: {{6}}. Recorded by: {{7}}. Sent by Wayinn.',
+  },
+  owner_attention_alert: {
+    audience: 'staff', subject: (p) => `Attention: ${p.what}`,
+    params: (p) => [p.hotel, p.what, p.by],
+    sample: ['Hotel Platinum Inn', '25% discount (Rs. 1,250) on the bill of Rahul Sharma, room 204. Reason: regular guest', 'Reception'],
+    text: 'Attention needed at {{1}}: {{2}}. Done by: {{3}}. Please review this in Wayinn.',
+  },
+  owner_morning_summary: {
+    audience: 'staff', subject: (p) => `Morning report — ${p.hotel}`,
+    params: (p) => [p.hotel, fmt(p.date), p.arrivals, p.departures, p.ready, p.to_clean, p.hk, p.maint],
+    sample: ['Hotel Platinum Inn', '05 Dec 2026', '4 (1 already checked in)', '3', '6', '2', '3', '1 (1 urgent)'],
+    text: 'Morning report for {{1}}, {{2}}. Arrivals today: {{3}}. Departures today: {{4}}. Vacant rooms ready: {{5}}. Vacant rooms to clean: {{6}}. Pending housekeeping tasks: {{7}}. Open maintenance: {{8}}. Reply TODAY for the guest list or STATUS for the full summary.',
+  },
+  owner_night_summary: {
+    audience: 'staff', subject: (p) => `Day-end report — ${p.hotel}`,
+    params: (p) => [p.hotel, fmt(p.date), p.revenue, p.rooms, p.food, p.other, p.collected, p.unpaid, p.occupancy, p.orders, p.attention],
+    sample: ['Hotel Platinum Inn', '05 Dec 2026', 'Rs. 24,500', 'Rs. 19,000', 'Rs. 4,500', 'Rs. 1,000', 'Rs. 21,000', 'Rs. 3,200 (2 bills)', '75% (9 of 12 rooms)', '18 (1 cancelled)', '2 items, e.g. Room 105 checked out with Rs. 1,200 unpaid'],
+    text: 'Day-end report for {{1}}, {{2}}. Revenue before GST: {{3}} (rooms {{4}}, food {{5}}, other {{6}}). Collected today: {{7}}. Unpaid bills: {{8}}. Occupancy: {{9}}. Restaurant orders: {{10}}. Needs attention: {{11}}. Reply CASH or STATUS for details.',
+  },
 };
+
+/** Template values may not contain new lines, tabs or more than 4 spaces in a row (Meta error #132018). */
+export const paramText = (v) => String(v ?? '-').replace(/[\r\n\t]+/g, ' ').replace(/ {4,}/g, '   ').trim().slice(0, 900) || '-';
 
 /** The body Meta expects for POST /{waba-id}/message_templates. */
 export function templateCreateBody(name, language = 'en') {

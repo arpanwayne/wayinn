@@ -5,6 +5,7 @@ import { hotelToday } from './dates.js';
 import { processOutbox } from './outbox.js';
 import { schedulerTick } from './rateguard/engine.js';
 import { googleTick } from './google/sync.js';
+import { ownerAlertsTick, ownerSummaryTick } from './owner.js';
 
 async function autoNightAudit() {
   const hotels = await many(`SELECT * FROM hotels WHERE subscription_status IN ('trial','active','past_due')`);
@@ -45,6 +46,11 @@ export function startJobs() {
   // Google Hotels: hotels whose rates just changed every minute, everything (bookings, inventory) every 10 minutes.
   every(60_000, () => googleTick(), 'google sync (changes)');
   every(Number(process.env.GOOGLE_SYNC_MIN || 10) * 60_000, () => googleTick({ all: true }), 'google sync (all)');
+  // Owner on WhatsApp: live alerts every 30 s, morning / day-end summaries checked every minute.
+  if (process.env.OWNER_ALERT_JOBS !== 'false') {
+    every(Number(process.env.OWNER_ALERTS_TICK_SEC || 30) * 1000, () => ownerAlertsTick(), 'owner alerts');
+    every(60_000, () => ownerSummaryTick(), 'owner summaries');
+  }
   const auditMs = Number(process.env.NIGHT_AUDIT_INTERVAL_MIN || 30) * 60 * 1000;
   setTimeout(() => autoNightAudit().catch(console.error), 10_000);
   setInterval(() => autoNightAudit().catch(console.error), auditMs);
