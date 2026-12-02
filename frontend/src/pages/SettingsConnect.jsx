@@ -60,7 +60,7 @@ function OwnWhatsApp({ onChange }) {
           {secret('whatsapp_verify_token', 'Webhook verify token (any secret text)')}
           {secret('whatsapp_app_secret', 'Meta app secret')}
         </div>
-        <div className="text-xs text-ink-500">For guest ID photos and staff replies (DONE / FIXED): in your Meta app → WhatsApp → Configuration, set the callback URL to <code className="break-all">{saved.webhook_url}</code>, the verify token above, and subscribe to <b>messages</b>.</div>
+        <div className="text-xs text-ink-500">Only for your own number. For guest ID photos and staff replies (DONE / FIXED): in your Meta app → WhatsApp → Configuration, set the callback URL to <code className="break-all">{saved.webhook_url}</code>, the verify token above, and subscribe to <b>messages</b>.</div>
         <div className="flex justify-between gap-2">
           {st.whatsapp_via === 'own' && <button className="btn-ghost text-red-600" disabled={busy} onClick={() => save({ whatsapp_phone_number_id: '', whatsapp_token: '' })}>Disconnect my number</button>}
           <button className="btn-primary ml-auto" disabled={busy} onClick={submit}>Save</button>
@@ -133,7 +133,7 @@ export function MessagesPayments() {
 
       <div className="card p-4">
         <h2>Messages to guests</h2>
-        <p className="mb-3 text-xs text-ink-500">Booking confirmation, check-in welcome (with the room QR PIN) and advance-payment receipt. WhatsApp is used when it is on; SMS only when WhatsApp is off.</p>
+        <p className="mb-3 text-xs text-ink-500">Booking confirmation, check-in confirmation and advance-payment receipt. WhatsApp is used when it is on; SMS only when WhatsApp is off.</p>
         <div className="flex flex-wrap gap-5 text-sm">
           {[['whatsapp', 'WhatsApp'], ['sms', 'SMS'], ['email', 'Email']].map(([k, l]) => (
             <label key={k} className="flex items-center gap-2"><input type="checkbox" checked={!!f.notifications[k]} onChange={(e) => setN(k, e.target.checked)} />

@@ -27,9 +27,15 @@ export async function sendWhatsApp(integ, to, template, payload, fetchImpl = fet
   return postWhatsApp(integ, body, fetchImpl);
 }
 
-/** Meta's ready-made "hello_world" template: used by the super admin's "Send test message". */
+/**
+ * "Send test message" in the super admin and hotel Setup. Uses Wayinn's own booking_confirmation template with
+ * test values: Meta's sample hello_world is not on every WhatsApp account (the shared one does not have it, #132001).
+ */
 export async function sendWhatsAppHello(integ, to, fetchImpl = fetch) {
-  return postWhatsApp(integ, { messaging_product: 'whatsapp', to, type: 'template', template: { name: 'hello_world', language: { code: 'en_US' } } }, fetchImpl);
+  const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  return sendWhatsApp(integ, to, 'booking_confirmation',
+    { guest_name: 'Wayinn test', hotel: 'Wayinn (test message)', ref: 'TEST', check_in: today, check_out: tomorrow }, fetchImpl);
 }
 
 /** Free-form reply. WhatsApp only allows this within 24 hours of the person's last message to the hotel. */

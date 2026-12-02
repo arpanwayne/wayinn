@@ -233,7 +233,7 @@ r.put('/platform/hotels/:id/integrations', async (req, res) => {
   await audit({ ...req, hotelId: id }, 'platform.integrations_updated', 'hotel', id, { fields: Object.keys(b), by: req.admin.email });
   res.json(maskedIntegrations(await loadIntegrations(id), await loadPlatformWhatsApp()));
 });
-// Send Meta's ready-made "hello_world" message to check the WhatsApp keys.
+// Send a test booking_confirmation message to check the WhatsApp keys.
 r.post('/platform/hotels/:id/integrations/test-whatsapp', async (req, res) => {
   const id = idParam(req.params.id);
   const b = parse(z.object({ to: z.string() }), req.body);

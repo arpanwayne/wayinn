@@ -131,7 +131,7 @@ test('new housekeeping task alerts the housekeeping team; DONE reply closes it',
   await pool.query(`UPDATE rooms SET hk_status = 'dirty' WHERE id = $1`, [room.id]);
   const t = await call('POST', '/api/housekeeping/tasks', { room_id: room.id, task_type: 'cleaning', priority: 'high' }, frontdesk);
   assert.equal(t.status, 201);
-  const out = (await pool.query(`SELECT recipient, template FROM notifications_outbox WHERE hotel_id = 1 AND template = 'hk_task_alert'`)).rows;
+  const out = (await pool.query(`SELECT recipient, template FROM notifications_outbox WHERE hotel_id = 1 AND template = 'hk_task_alert_v2'`)).rows;
   assert.deepEqual(out.map((o) => o.recipient), ['919000011111']); // housekeeping only, not maintenance
 
   // maintenance staff cannot close a housekeeping task, a stranger cannot either
@@ -149,7 +149,7 @@ test('new maintenance request alerts maintenance; FIXED reply resolves it', asyn
   const room = (await pool.query(`SELECT id FROM rooms WHERE hotel_id = 1 ORDER BY number LIMIT 1`)).rows[0];
   const m = await call('POST', '/api/maintenance', { room_id: room.id, title: 'AC not cooling', priority: 'urgent' }, frontdesk);
   assert.equal(m.status, 201);
-  const out = (await pool.query(`SELECT recipient FROM notifications_outbox WHERE hotel_id = 1 AND template = 'maintenance_alert'`)).rows;
+  const out = (await pool.query(`SELECT recipient FROM notifications_outbox WHERE hotel_id = 1 AND template = 'maintenance_alert_v2'`)).rows;
   assert.deepEqual(out.map((o) => o.recipient), ['919000022222']);
   await webhook([textMsg('919000022222', `FIXED ${m.data.id}`)]);
   const row = (await pool.query(`SELECT status, resolution_notes FROM maintenance_requests WHERE id = $1`, [m.data.id])).rows[0];

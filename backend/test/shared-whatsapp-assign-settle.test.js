@@ -123,7 +123,7 @@ test('without any number nothing is sent; with the shared Wayinn number the hote
   const t = await call('POST', '/api/housekeeping/tasks', { room_id: room.id, task_type: 'cleaning', priority: 'high' }, owner);
   assert.equal(t.status, 201);
   await processOutbox();
-  const rows = await outbox('hk_task_alert');
+  const rows = await outbox('hk_task_alert_v2');
   assert.deepEqual(rows.map((r) => [r.recipient, r.status, r.via]), [['919000011111', 'sent', 'shared'], ['919000033333', 'sent', 'shared']]);
   assert.ok(graph.sent.every((m) => m.url.includes(`/${SHARED_PNID}/messages`) && m.auth === 'Bearer shared-token'));
 
@@ -145,7 +145,7 @@ test('without any number nothing is sent; with the shared Wayinn number the hote
   assert.equal(res.data.status.whatsapp, false);
   await call('POST', '/api/housekeeping/tasks', { room_id: room.id, task_type: 'inspection' }, owner);
   await processOutbox();
-  const skipped = (await outbox('hk_task_alert')).filter((x) => x.status === 'skipped');
+  const skipped = (await outbox('hk_task_alert_v2')).filter((x) => x.status === 'skipped');
   assert.equal(skipped.length, 2);
   assert.match(skipped[0].error, /not connected/);
   await call('PUT', '/api/platform/hotels/1/integrations', { use_shared_whatsapp: true }, admin);
@@ -157,12 +157,12 @@ test('templates are created from code on the shared account', async () => {
   let res = await call('GET', '/api/platform/whatsapp/templates', null, admin);
   assert.equal(res.status, 200);
   assert.equal(res.data.find((x) => x.name === 'booking_confirmation').status, 'APPROVED');
-  assert.equal(res.data.find((x) => x.name === 'hk_task_alert').status, 'MISSING');
+  assert.equal(res.data.find((x) => x.name === 'hk_task_alert_v2').status, 'MISSING');
   res = await call('POST', '/api/platform/whatsapp/templates', null, admin);
   assert.equal(res.status, 200, JSON.stringify(res.data));
   assert.equal(graph.created.length, Object.keys(TEMPLATES).length - 1);
   assert.ok(!graph.created.some((b) => b.name === 'booking_confirmation'));
-  assert.equal(res.data.find((x) => x.name === 'hk_task_alert').status, 'PENDING');
+  assert.equal(res.data.find((x) => x.name === 'hk_task_alert_v2').status, 'PENDING');
   // the hotel itself has no own number: its template button explains that
   assert.equal((await call('POST', '/api/platform/hotels/1/whatsapp/templates', null, admin)).status, 400);
 });
@@ -205,7 +205,7 @@ test('housekeeping tasks are assigned to the housekeeping people from Setup', as
   let t = await call('POST', '/api/housekeeping/tasks', { room_id: room.id, task_type: 'cleaning', assignee_phone: '9000033333' }, frontdesk);
   assert.equal(t.status, 201, JSON.stringify(t.data));
   assert.equal(t.data.assignee_name, 'Geeta');
-  assert.deepEqual((await outbox('hk_task_alert')).map((x) => x.recipient), ['919000033333']);
+  assert.deepEqual((await outbox('hk_task_alert_v2')).map((x) => x.recipient), ['919000033333']);
 
   // a number that is not in the team is refused
   assert.equal((await call('PATCH', `/api/housekeeping/tasks/${t.data.id}`, { action: 'assign', assignee_phone: '9876500000' }, owner)).status, 400);
@@ -213,12 +213,12 @@ test('housekeeping tasks are assigned to the housekeeping people from Setup', as
   let res = await call('PATCH', `/api/housekeeping/tasks/${t.data.id}`, { action: 'assign', assignee_phone: '919000011111' }, owner);
   assert.equal(res.status, 200, JSON.stringify(res.data));
   assert.equal(res.data.alerted, 1);
-  assert.deepEqual((await outbox('hk_task_alert')).map((x) => x.recipient), ['919000033333', '919000011111']);
+  assert.deepEqual((await outbox('hk_task_alert_v2')).map((x) => x.recipient), ['919000033333', '919000011111']);
   const row = (await call('GET', '/api/housekeeping/board', null, owner)).data.tasks.find((x) => x.id === t.data.id);
   assert.equal(row.assigned_name, 'Ramesh');
   // saving the same person again sends nothing new
   await call('PATCH', `/api/housekeeping/tasks/${t.data.id}`, { action: 'update', priority: 'urgent', assignee_phone: '919000011111' }, owner);
-  assert.equal((await outbox('hk_task_alert')).length, 2);
+  assert.equal((await outbox('hk_task_alert_v2')).length, 2);
   // unassign
   res = await call('PATCH', `/api/housekeeping/tasks/${t.data.id}`, { action: 'assign', assignee_phone: null }, owner);
   assert.equal(res.data.assignee_name, null);
@@ -229,11 +229,11 @@ test('maintenance requests are assigned to maintenance people from Setup', async
   assert.deepEqual(team, [{ name: 'Sunil', phone: '919000022222' }]);
   const m = await call('POST', '/api/maintenance', { title: 'Lobby light', priority: 'low' }, frontdesk);
   assert.equal(m.status, 201);
-  await pool.query(`DELETE FROM notifications_outbox WHERE hotel_id = 1 AND template = 'maintenance_alert'`);
+  await pool.query(`DELETE FROM notifications_outbox WHERE hotel_id = 1 AND template = 'maintenance_alert_v2'`);
   const res = await call('PATCH', `/api/maintenance/${m.data.id}`, { assignee_phone: '9000022222' }, owner);
   assert.equal(res.status, 200, JSON.stringify(res.data));
   assert.equal(res.data.assignee_name, 'Sunil');
-  assert.deepEqual((await outbox('maintenance_alert')).map((x) => x.recipient), ['919000022222']);
+  assert.deepEqual((await outbox('maintenance_alert_v2')).map((x) => x.recipient), ['919000022222']);
   assert.equal((await call('PATCH', `/api/maintenance/${m.data.id}`, { assignee_phone: '919000011111' }, owner)).status, 400);
 });
 
