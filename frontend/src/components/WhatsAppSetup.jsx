@@ -5,7 +5,7 @@ import { api } from '../lib/api.js';
 import { Field, Badge, useAction } from './ui.jsx';
 
 export const TEMPLATE_LABELS = {
-  booking_confirmation: 'Booking confirmed (guest)', checkin_welcome_v2: 'Check-in welcome (guest)', deposit_received: 'Advance received (guest)',
+  booking_confirmation: 'Booking confirmed (guest)', checkin_confirmation: 'Check-in confirmed (guest)', deposit_received: 'Advance received (guest)',
   checkin_documents_request: 'Ask guest for ID (guest)', hk_task_alert: 'Housekeeping task (staff)', maintenance_alert: 'Maintenance request (staff)',
   room_checkout_alert: 'Room checked out (staff)', rate_alert: 'Rate Guard alert (owner)', rate_alert_summary: 'Rate Guard summary (owner)',
 };
