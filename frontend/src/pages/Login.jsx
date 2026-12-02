@@ -47,6 +47,7 @@ export default function Login() {
           </label>
           {err && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{err}</div>}
           <button className="btn-primary w-full py-2.5" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <p className="text-center text-xs text-ink-500"><a href="/privacy" className="hover:text-ink-900 hover:underline">Privacy policy</a></p>
         </form>
       </div>
     </div>
