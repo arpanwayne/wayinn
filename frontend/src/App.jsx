@@ -27,6 +27,7 @@ import GuestPortal from './pages/GuestPortal.jsx';
 import PublicBooking from './pages/PublicBooking.jsx';
 import Platform from './pages/Platform.jsx';
 import Rates from './pages/Rates.jsx';
+import Privacy from './pages/Privacy.jsx';
 
 function Protected({ children }) {
   const { loading, user } = useAuth();
@@ -71,6 +72,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/privacy-policy" element={<Navigate to="/privacy" replace />} />
       <Route path="/g/:token" element={<GuestPortal />} />
       <Route path="/book/:slug" element={<PublicBooking />} />
       <Route path="/platform/*" element={<Platform />} />
