@@ -7,6 +7,7 @@ import { requireStaff, requirePerm, can } from '../middleware/auth.js';
 import { notFound, badRequest, forbidden, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
 import { roomBoard } from '../lib/rooms.js';
+import { upsertHkTask } from '../lib/hk.js';
 import { hotelToday } from '../lib/dates.js';
 import { queueTeamAlert, queueToStaffPhone } from '../lib/notify.js';
 import { normalizePhone } from '../lib/messages.js';
@@ -64,16 +65,24 @@ r.post('/housekeeping/tasks', requirePerm('hk.manage'), async (req, res) => {
   const room = await one('SELECT id, number FROM rooms WHERE id = $1 AND hotel_id = $2', [b.room_id, req.hotelId]);
   if (!room) throw badRequest('Unknown room');
   const who = pickAssignee(req.hotel, 'housekeeping', b.assignee_phone);
-  const t = await one(
-    `INSERT INTO hk_tasks (hotel_id, room_id, task_type, priority, assigned_to, assignee_name, assignee_phone, due_at, notes, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [req.hotelId, b.room_id, b.task_type, b.priority, who ? null : b.assigned_to ?? null, who?.name ?? null, who?.phone ?? null, b.due_at ?? null, b.notes ?? null, req.user.id]);
-  await audit(req, 'hk.task_created', 'hk_task', t.id, { room_id: b.room_id, type: b.task_type, assignee: who?.name });
+  // A room that already has an open job of the same kind (e.g. the checkout clean) gets that job updated instead of a second one.
+  const { task, created } = await tx(async (db) => {
+    const up = await upsertHkTask(db, { hotelId: req.hotelId, roomId: b.room_id, taskType: b.task_type, priority: b.priority, notes: b.notes ?? null, createdBy: req.user.id });
+    const assign = who || b.assigned_to != null;
+    const row = await db.one(
+      `UPDATE hk_tasks SET assigned_to = CASE WHEN $2 THEN $3 ELSE assigned_to END, assignee_name = CASE WHEN $2 THEN $4 ELSE assignee_name END,
+              assignee_phone = CASE WHEN $2 THEN $5 ELSE assignee_phone END, due_at = COALESCE($6, due_at) WHERE id = $1 RETURNING *`,
+      [up.task.id, !!assign, who ? null : b.assigned_to ?? null, who?.name ?? null, who?.phone ?? null, b.due_at ?? null]);
+    return { task: row, created: up.created };
+  });
+  const t = task;
+  t.merged = !created;
+  await audit(req, created ? 'hk.task_created' : 'hk.task_updated', 'hk_task', t.id, { room_id: b.room_id, type: b.task_type, assignee: who?.name, merged: !created });
   const alert = { task: b.task_type.replace(/_/g, ' '), room: room.number, hotel: req.hotel.name, priority: b.priority, note: b.notes };
   // Assigned: only that person is messaged. Unassigned: the whole housekeeping team, as before.
   t.alerted = who ? await queueToStaffPhone(req.hotelId, who.phone, 'hk_task_alert_v2', alert)
     : await queueTeamAlert(req.hotelId, 'housekeeping', 'hk_task_alert_v2', alert);
-  res.status(201).json(t);
+  res.status(created ? 201 : 200).json(t);
 });
 
 r.patch('/housekeeping/tasks/:id', requirePerm('hk.manage', 'hk.work'), async (req, res) => {

@@ -239,7 +239,15 @@ export async function computeAlerts(req) {
   const hk = await many(
     `SELECT t.id, r.number, t.priority, t.created_at FROM hk_tasks t JOIN rooms r ON r.id = t.room_id
       WHERE t.hotel_id = $1 AND t.status IN ('pending','in_progress') AND t.created_at < now() - ($2 || ' minutes')::interval`, [h, hkOverdueMin]);
-  hk.forEach((t) => push(t.priority === 'urgent' ? 'high' : 'medium', 'hk_overdue', `Housekeeping task for room ${t.number} pending over ${hkOverdueMin} min`, { hk_task_id: t.id }));
+  // One line per room, even if a room has more than one open task.
+  const hkByRoom = new Map();
+  for (const t of hk) {
+    const cur = hkByRoom.get(t.number);
+    if (!cur) hkByRoom.set(t.number, { ...t, n: 1 });
+    else { cur.n += 1; if (t.priority === 'urgent') cur.priority = 'urgent'; }
+  }
+  hkByRoom.forEach((t) => push(t.priority === 'urgent' ? 'high' : 'medium', 'hk_overdue',
+    `Housekeeping ${t.n > 1 ? `(${t.n} tasks) ` : ''}for room ${t.number} pending over ${hkOverdueMin} min`, { hk_task_id: t.id }));
 
   const notReady = await many(
     `SELECT r.number, r.hk_status, g.full_name FROM stays st JOIN rooms r ON r.id = st.room_id JOIN guests g ON g.id = st.guest_id

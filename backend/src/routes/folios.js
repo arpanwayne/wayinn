@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { queueNotification } from '../lib/notify.js';
 import { z } from 'zod';
 import { one, many, tx } from '../db.js';
 import { parse, idParam } from '../lib/validate.js';
@@ -184,6 +185,16 @@ r.post('/folios/:id/payments', requirePerm('payments.record'), async (req, res) 
     await audit(req, `payment.${b.kind}`, 'folio', id, { payment_id: row.id, method: b.method, amount_paise: b.amount_paise }, db);
     return row;
   });
+  // An advance on a booking (recorded as a deposit, or any payment before check-in) sends the guest a receipt message.
+  if (b.kind !== 'refund') {
+    const f = await one(
+      `SELECT g.full_name, g.phone, g.email, bk.ref, s.status AS stay_status
+         FROM folios f LEFT JOIN guests g ON g.id = f.guest_id LEFT JOIN bookings bk ON bk.id = f.booking_id LEFT JOIN stays s ON s.id = f.stay_id
+        WHERE f.id = $1`, [id]);
+    if (f?.ref && (b.kind === 'deposit' || ['reserved', 'tentative'].includes(f.stay_status))) {
+      await queueNotification(req.hotelId, f, 'deposit_received', { amount_paise: b.amount_paise, ref: f.ref, hotel: req.hotel.name });
+    }
+  }
   res.status(201).json(p);
 });
 

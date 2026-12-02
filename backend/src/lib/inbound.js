@@ -200,11 +200,30 @@ export async function processWhatsAppWebhook(hotel, integ, body, deps = {}) {
 export async function hotelForSharedSender(from, db = { one }) {
   const d = String(from || '').replace(/\D/g, '');
   if (d.length < 8) return null;
-  return db.one(
+  const last = await db.one(
     `SELECT h.* FROM notifications_outbox o JOIN hotels h ON h.id = o.hotel_id
       WHERE o.via = 'shared' AND right(o.recipient, 10) = right($1, 10)
         AND h.subscription_status NOT IN ('suspended','cancelled')
       ORDER BY o.id DESC LIMIT 1`, [d]);
+  if (last) return last;
+  // Nobody messaged this number yet (e.g. the owner sends STATUS before the first alert): match a hotel on the
+  // shared number that lists it as an owner or staff number in Setup, so the first command still gets an answer.
+  return db.one(
+    `SELECT h.* FROM hotels h LEFT JOIN hotel_integrations i ON i.hotel_id = h.id
+      WHERE h.subscription_status NOT IN ('suspended','cancelled')
+        AND NOT (COALESCE(i.whatsapp_phone_number_id, '') <> '' AND COALESCE(i.whatsapp_token, '') <> '')
+        AND COALESCE(i.use_shared_whatsapp, true)
+        AND EXISTS (
+          SELECT 1 FROM (
+            SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(h.settings->'owner_alerts'->'phones') = 'array' THEN h.settings->'owner_alerts'->'phones' ELSE '[]'::jsonb END) AS p
+            UNION ALL SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(h.settings->'staff_alert_phones') = 'array' THEN h.settings->'staff_alert_phones' ELSE '[]'::jsonb END)
+            UNION ALL SELECT c->>'phone' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(h.settings->'staff_contacts') = 'array' THEN h.settings->'staff_contacts' ELSE '[]'::jsonb END) c
+          ) x WHERE length(regexp_replace(COALESCE(x.p, ''), '\\D', '', 'g')) >= 10
+                AND right(regexp_replace(x.p, '\\D', '', 'g'), 10) = right($1, 10))
+      ORDER BY (jsonb_typeof(h.settings->'owner_alerts'->'phones') = 'array'
+                AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(h.settings->'owner_alerts'->'phones') op
+                             WHERE right(regexp_replace(op, '\\D', '', 'g'), 10) = right($1, 10))) DESC NULLS LAST,
+               h.id DESC LIMIT 1`, [d]);
 }
 
 export async function processSharedWebhook(shared, body, deps = {}) {
