@@ -10,7 +10,9 @@ import { hotelToday, addDays, DATE_RE, nightsBetween } from '../lib/dates.js';
 import { postRoomNights, folioTotals, loadFolio, voidUndeliveredCharges } from '../lib/folio.js';
 import { guestSchema, createGuest } from './guests.js';
 import { issueInvoice } from './folios.js';
-import { queueNotification, queueStaffAlert } from '../lib/notify.js';
+import { queueNotification, queueToPhones } from '../lib/notify.js';
+import { normalizePhone } from '../lib/messages.js';
+import { upsertHkTask } from '../lib/hk.js';
 import { taxOn, taxSettings, roomTaxRate } from '../lib/money.js';
 import { nightlyRates, quoteNights, quoteStay, flatRates } from '../lib/rates.js';
 
@@ -202,6 +204,10 @@ r.post('/bookings', requirePerm('bookings.create'), async (req, res) => {
     await queueNotification(req.hotelId, g, 'booking_confirmation', {
       ref: result.booking.ref, hotel: req.hotel.name, check_in: result.stays[0].check_in_date, check_out: result.stays[0].check_out_date,
     });
+  }
+  // Advance taken with the booking: the guest gets a receipt message too (same as an online advance).
+  if (b.deposit?.amount_paise > 0) {
+    await queueNotification(req.hotelId, g, 'deposit_received', { amount_paise: b.deposit.amount_paise, ref: result.booking.ref, hotel: req.hotel.name });
   }
   res.status(201).json({ ...(await loadBooking(req.hotelId, result.booking.id)), warnings });
 });
@@ -411,8 +417,7 @@ r.patch('/stays/:id', requirePerm('bookings.modify'), async (req, res) => {
     // Room move while in house: old room needs cleaning
     if (s.status === 'checked_in' && s.room_id && next.room_id !== s.room_id) {
       await db.query(`UPDATE rooms SET hk_status = 'dirty' WHERE id = $1`, [s.room_id]);
-      await db.query(`INSERT INTO hk_tasks (hotel_id, room_id, task_type, priority, trigger, notes, created_by)
-                      VALUES ($1,$2,'cleaning','normal','system','Room change — guest moved out',$3)`, [req.hotelId, s.room_id, req.user.id]);
+      await upsertHkTask(db, { hotelId: req.hotelId, roomId: s.room_id, priority: 'normal', trigger: 'system', notes: 'Room change — guest moved out', createdBy: req.user.id });
     }
     // Shortened stay: void room-night charges posted for nights that no longer exist
     if (next.check_out_date < s.check_out_date) {
@@ -526,16 +531,16 @@ r.post('/stays/:id/checkout', requirePerm('bookings.checkout'), async (req, res)
     await db.query(`UPDATE rooms SET hk_status = 'dirty' WHERE id = $1`, [s.room_id]);
     const arrivingToday = await db.one(
       `SELECT id FROM stays WHERE room_id = $1 AND status = 'reserved' AND check_in_date = $2`, [s.room_id, today]);
-    await db.query(
-      `INSERT INTO hk_tasks (hotel_id, room_id, task_type, priority, trigger, notes, created_by)
-       VALUES ($1,$2,'cleaning',$3,'checkout',$4,$5)`,
-      [req.hotelId, s.room_id, arrivingToday ? 'urgent' : 'high', arrivingToday ? 'Checkout clean — arrival expected today' : 'Checkout clean', req.user.id]);
+    const hk = await upsertHkTask(db, {
+      hotelId: req.hotelId, roomId: s.room_id, priority: arrivingToday ? 'urgent' : 'high', trigger: 'checkout',
+      notes: arrivingToday ? 'Checkout clean — arrival expected today' : 'Checkout clean', createdBy: req.user.id,
+    });
     let invoice = null;
     if (b.issue_invoice && totals.balance_paise <= 0) invoice = await issueInvoice(db, req, s.folio_id);
     await audit(req, 'stay.checked_out', 'stay', id,
       { booking_id: s.booking_id, room: s.room_number, balance_paise: totals.balance_paise, early: checkOutDate !== s.check_out_date,
         closed_orders: closedOrders.map((o) => o.order_no) }, db);
-    return { stay_id: id, totals, invoice, closed_orders: closedOrders.map((o) => o.order_no), room_id: s.room_id, room_number: s.room_number, arriving_today: !!arrivingToday };
+    return { stay_id: id, totals, invoice, closed_orders: closedOrders.map((o) => o.order_no), room_id: s.room_id, room_number: s.room_number, arriving_today: !!arrivingToday, hk_task: hk.task };
   });
   // Tell housekeeping / maintenance (no login) on their phones that the room is free to clean and check.
   if (req.hotel.settings?.checkout_alert !== false) {
@@ -544,7 +549,18 @@ r.post('/stays/:id/checkout', requirePerm('bookings.checkout'), async (req, res)
       out.arriving_today ? 'A guest arrives in this room today, please clean it first.' : 'Please clean the room and check that everything works.',
       open.n ? `${open.n} open maintenance issue(s) on this room.` : '',
     ].filter(Boolean).join(' ');
-    out.staff_alerted = await queueStaffAlert(req.hotelId, 'room_checkout_alert', { room: out.room_number, hotel: req.hotel.name, note });
+    // 1) The cleaning job goes to the housekeeping team numbers from Setup, with "Reply DONE <room>" so they can close
+    //    it from WhatsApp (previously only the general staff numbers were told, so hotels that use team numbers got nothing).
+    // 2) The general staff numbers still get the checkout notice (with any open maintenance), skipping anyone already told.
+    const st = req.hotel.settings || {};
+    const last10 = (p) => String(normalizePhone(p) || '').slice(-10);
+    const hkPhones = st.team_alerts === false ? [] : [...new Set((st.staff_contacts || []).filter((c) => c.team === 'housekeeping').map((c) => normalizePhone(c.phone)).filter(Boolean))];
+    const hkPayload = { task: 'cleaning', room: out.room_number, hotel: req.hotel.name, priority: out.hk_task?.priority || 'high', note };
+    const channel = st.staff_alert_channel === 'sms' ? 'sms' : 'whatsapp';
+    let told = await queueToPhones(req.hotelId, hkPhones, 'hk_task_alert_v2', hkPayload, channel);
+    const others = (st.staff_alert_phones || []).filter((p) => !hkPhones.some((h) => last10(h) === last10(p)));
+    if (others.length) told += await queueToPhones(req.hotelId, others, 'room_checkout_alert', { room: out.room_number, hotel: req.hotel.name, note }, channel);
+    out.staff_alerted = told;
   }
   res.json({ ...out, folio: await loadFolio({ one, many }, req.hotelId, (await one('SELECT id FROM folios WHERE stay_id = $1', [id])).id) });
 });

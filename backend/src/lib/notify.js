@@ -59,11 +59,11 @@ export async function queueTeamAlert(hotelId, team, template, payload) {
   }
 }
 
-/** Staff message to specific numbers (e.g. Rate Guard alerts to the owner). WhatsApp only. Returns how many were queued. */
-export async function queueToPhones(hotelId, phones, template, payload) {
+/** Staff message to specific numbers (e.g. Rate Guard alerts to the owner). WhatsApp unless 'sms' is passed. Returns how many were queued. */
+export async function queueToPhones(hotelId, phones, template, payload, channel = 'whatsapp') {
   try {
     const list = [...new Set((phones || []).map(normalizePhone).filter(Boolean))];
-    for (const p of list) await insert(hotelId, 'whatsapp', p, template, payload, 'staff');
+    for (const p of list) await insert(hotelId, channel === 'sms' ? 'sms' : 'whatsapp', p, template, payload, 'staff');
     return list.length;
   } catch (e) {
     console.error('queueToPhones failed', e.message);
