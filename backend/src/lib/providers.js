@@ -49,7 +49,8 @@ export const MAX_DOC_BYTES = 10 * 1024 * 1024;
 
 /** Download a photo / PDF a guest sent. Two calls: media id → temporary URL, then the file itself (both need the token). */
 export async function downloadWhatsAppMedia(integ, mediaId, fetchImpl = fetch) {
-  const auth = { authorization: `Bearer ${integ.whatsapp_token}` };
+  // Meta's media server answers some clients without a User-Agent with a web page instead of the file.
+  const auth = { authorization: `Bearer ${integ.whatsapp_token}`, 'user-agent': 'Wayinn/1.0 (WhatsApp Cloud API media download)' };
   let meta;
   try {
     const res = await fetchImpl(`${GRAPH()}/${encodeURIComponent(mediaId)}`, { headers: auth });
@@ -67,6 +68,9 @@ export async function downloadWhatsAppMedia(integ, mediaId, fetchImpl = fetch) {
   if (!file.ok) throw new ProviderError(`WhatsApp media download: HTTP ${file.status}`, file.status === 429 || file.status >= 500);
   const data = Buffer.from(await file.arrayBuffer());
   if (data.length > MAX_DOC_BYTES) throw new ProviderError('File is larger than 10 MB', false);
+  if (/text\/html/i.test(file.headers.get('content-type') || '') || /^\s*<(!doctype|html)/i.test(data.subarray(0, 64).toString('latin1'))) {
+    throw new ProviderError('WhatsApp media download returned a web page, not the file', false);
+  }
   return { data, mime: String(meta.mime_type || file.headers.get('content-type') || '').split(';')[0] };
 }
 

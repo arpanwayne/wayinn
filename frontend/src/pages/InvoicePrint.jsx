@@ -7,19 +7,29 @@ import { Loading } from '../components/ui.jsx';
 export default function InvoicePrint() {
   const { id } = useParams();
   const { data: inv } = useApi(`/folios/${id}/invoice`);
-  useEffect(() => { if (inv) setTimeout(() => window.print(), 400); }, [inv]);
+  useEffect(() => {
+    if (!inv) return undefined;
+    // Wait for the logo to be drawn, or the printout can come out without it.
+    let stop = false;
+    const ready = inv.hotel.logo ? Object.assign(new Image(), { src: inv.hotel.logo }).decode().catch(() => null) : Promise.resolve();
+    ready.then(() => { if (!stop) setTimeout(() => window.print(), 300); });
+    return () => { stop = true; };
+  }, [inv]);
   if (!inv) return <Loading />;
   const h = inv.hotel;
   return (
     <div className="mx-auto max-w-3xl bg-white p-8 text-sm text-ink-900">
       <div className="no-print mb-4 flex justify-end gap-2"><span className="self-center text-xs text-ink-500">To download, choose “Save as PDF” as the printer.</span><button className="btn-primary" onClick={() => window.print()}>Print / Save as PDF</button></div>
       <div className="flex justify-between border-b-2 border-night-900 pb-4">
-        <div>
+        <div className="flex items-start gap-4">
+          {h.logo && <img src={h.logo} alt={`${h.name} logo`} className="max-h-20 max-w-[160px] object-contain" />}
+          <div>
           <div className="font-display text-2xl font-bold">{h.name}</div>
           {h.legal_name && <div>{h.legal_name}</div>}
           <div className="text-ink-600">{[h.address, h.city, h.state].filter(Boolean).join(', ')}</div>
           <div className="text-ink-600">{[h.phone, h.email].filter(Boolean).join(' · ')}</div>
           {h.gstin && <div className="font-semibold">GSTIN: {h.gstin}{h.state_code && ` · State code ${h.state_code}`}</div>}
+          </div>
         </div>
         <div className="text-right">
           <div className="font-display text-lg font-bold text-night-900">{inv.type}</div>

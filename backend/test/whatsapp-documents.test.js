@@ -12,6 +12,8 @@ const sentText = []; // free-form replies the hotel would have sent
 const SECRET = 'app-secret-for-tests';
 const PNID = '555000111';
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5]);
+const GIF = Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1');
+const bg = []; // background ID checks started by the webhook
 let settingsBefore;
 let n = 0;
 
@@ -25,16 +27,20 @@ async function call(method, path, body, token, headers = {}) {
   return { status: res.status, data, headers: res.headers };
 }
 
-const webhook = (messages, { sign = true, phoneId = PNID } = {}) => {
+const webhook = async (messages, { sign = true, phoneId = PNID } = {}) => {
   const body = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: phoneId }, contacts: messages.map((m) => ({ wa_id: m.from, profile: { name: 'Test Sender' } })), messages } }] }] });
   const sig = `sha256=${crypto.createHmac('sha256', SECRET).update(body).digest('hex')}`;
-  return call('POST', '/api/webhooks/whatsapp/1', body, null, { 'content-type': 'application/json', ...(sign ? { 'x-hub-signature-256': sig } : {}) });
+  const res = await call('POST', '/api/webhooks/whatsapp/1', body, null, { 'content-type': 'application/json', ...(sign ? { 'x-hub-signature-256': sig } : {}) });
+  await Promise.all(bg.splice(0)); // the ID check and the reply to the guest run after the webhook answers
+  return res;
 };
 const imageMsg = (from, extra = {}) => ({ from, id: `wamid.test${++n}${Date.now()}`, type: 'image', image: { id: `media${n}`, mime_type: 'image/jpeg', caption: 'my aadhaar card' }, ...extra });
 const textMsg = (from, body) => ({ from, id: `wamid.text${++n}${Date.now()}`, type: 'text', text: { body } });
 
 before(async () => {
-  server = createApp().listen(0);
+  const app = createApp();
+  app.locals.whatsappDeps = { background: bg, idCheck: async () => ({ status: 'unchecked', mime: 'image/jpeg' }) };
+  server = app.listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
   frontdesk = (await call('POST', '/api/auth/login', { email: 'frontdesk@demo-hotel.in', password: 'Wayinn@123' })).data.token;
   settingsBefore = (await pool.query('SELECT settings FROM hotels WHERE id = 1')).rows[0].settings;
@@ -56,7 +62,7 @@ before(async () => {
       const id = u.split('/').pop();
       return new Response(JSON.stringify({ url: `https://lookaside.fbsbx.com/${id}`, mime_type: id === 'mediaGif' ? 'image/gif' : 'image/jpeg', file_size: JPEG.length }), { status: 200 });
     }
-    if (u.startsWith('https://lookaside.fbsbx.com/')) return new Response(JPEG, { status: 200, headers: { 'content-type': u.endsWith('mediaGif') ? 'image/gif' : 'image/jpeg' } });
+    if (u.startsWith('https://lookaside.fbsbx.com/')) return new Response(u.endsWith('mediaGif') ? GIF : JPEG, { status: 200, headers: { 'content-type': u.endsWith('mediaGif') ? 'image/gif' : 'image/jpeg' } });
     return realFetch(url, opts);
   };
 });

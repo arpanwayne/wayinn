@@ -268,10 +268,12 @@ r.get('/folios/:id/invoice', requirePerm('folio.view'), async (req, res) => {
   const hotelState = h.state_code || (h.gstin ? h.gstin.slice(0, 2) : null);
   const interState = !!(guestGstin && hotelState && guestGstin.slice(0, 2) !== hotelState);
   const live = f.lines.filter((l) => !l.voided_at);
+  const logo = await one('SELECT mime_type, data FROM hotel_logos WHERE hotel_id = $1', [req.hotelId]);
   res.json({
     type: f.status === 'closed' ? 'TAX INVOICE' : 'PROFORMA / INTERIM BILL',
     hotel: { name: h.name, legal_name: h.legal_name, gstin: h.gstin, address: h.address, city: h.city, state: h.state,
-      state_code: h.state_code, phone: h.phone, email: h.email, footer: h.settings?.invoice_footer },
+      state_code: h.state_code, phone: h.phone, email: h.email, footer: h.settings?.invoice_footer,
+      logo: logo ? `data:${logo.mime_type};base64,${logo.data.toString('base64')}` : null },
     invoice_no: f.invoice_no, invoiced_at: f.invoiced_at,
     bill_to: { name: billName, gstin: guestGstin, phone: f.guest_phone, guest_name: billName !== f.guest_name ? f.guest_name : null },
     stay: f.stay_id ? { room: f.room_number, check_in: f.check_in_date, check_out: f.check_out_date, booking_ref: f.booking_ref } : null,

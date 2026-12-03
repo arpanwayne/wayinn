@@ -1,11 +1,53 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { useApi } from '../lib/hooks.js';
-import { api } from '../lib/api.js';
+import { api, request, blobUrl } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { rupees0, toPaise, plural } from '../lib/format.js';
 import { PageHeader, Loading, Modal, Field, Tabs, Badge, PromptDialog, DeleteDialog, useAction } from '../components/ui.jsx';
 import { MessagesPayments, OnlineChannels } from './SettingsConnect.jsx';
+
+/** Hotel logo: printed at the top of every invoice. */
+function HotelLogo({ initial }) {
+  // Own state, so saving a logo never resets unsaved edits in the form below.
+  const [hasLogo, setHasLogo] = useState(initial);
+  const [version, setVersion] = useState(0);
+  const onChange = (has) => { setHasLogo(has); setVersion((v) => v + 1); };
+  const [url, setUrl] = useState(null);
+  const [run, busy] = useAction();
+  const input = useRef(null);
+  useEffect(() => {
+    if (!hasLogo) { setUrl(null); return undefined; }
+    let made;
+    blobUrl('/hotel/logo').then((u) => { made = u; setUrl(u); }).catch(() => setUrl(null));
+    return () => { if (made) URL.revokeObjectURL(made); };
+  }, [hasLogo, version]);
+  const pick = (file) => {
+    if (!file) return;
+    const fail = (m) => run(async () => { throw new Error(m); }).catch(() => {});
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return fail('Choose a PNG, JPG or WebP picture');
+    if (file.size > 5 * 1024 * 1024) return fail('The picture is larger than 5 MB');
+    return run(async () => { await request('PUT', '/hotel/logo', null, { file }); onChange(true); }, 'Logo saved. It is printed on invoices.').catch(() => {});
+  };
+  return (
+    <div className="card flex flex-wrap items-center gap-4 p-4">
+      <div className="flex h-20 w-40 items-center justify-center rounded-lg border border-dashed border-ink-200 bg-ink-50">
+        {url ? <img src={url} alt="Hotel logo" className="max-h-[72px] max-w-[150px] object-contain" /> : <span className="text-xs text-ink-400">No logo</span>}
+      </div>
+      <div className="flex-1">
+        <h2>Hotel logo</h2>
+        <p className="text-xs text-ink-500">Printed at the top of invoices and bills. PNG, JPG or WebP, up to 5 MB. A wide logo on a white or transparent background prints best.</p>
+      </div>
+      <div className="flex gap-2">
+        <button className="btn-secondary btn-sm" disabled={busy} onClick={() => input.current?.click()}>{hasLogo ? 'Change logo' : 'Upload logo'}</button>
+        {hasLogo && <button className="btn-ghost btn-sm text-red-600" disabled={busy}
+          onClick={() => run(async () => { await api.del('/hotel/logo'); onChange(false); }, 'Logo removed').catch(() => {})}>Remove</button>}
+        <input ref={input} type="file" hidden accept="image/png,image/jpeg,image/webp"
+          onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; pick(file); }} />
+      </div>
+    </div>
+  );
+}
 
 function HotelProfile() {
   const { data, reload } = useApi('/hotel');
@@ -30,6 +72,7 @@ function HotelProfile() {
   }, 'Settings saved');
   return (
     <div className="space-y-5">
+      <HotelLogo initial={!!data?.has_logo} />
       <div className="card grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
         <Field label="Hotel name"><input className="input" value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label="Legal name"><input className="input" value={f.legal_name || ''} onChange={(e) => set({ legal_name: e.target.value })} /></Field>
@@ -262,31 +305,76 @@ function MenuSetup() {
   );
 }
 
+/** A ready-to-print PNG of one room's QR card (for a print shop, or to share on WhatsApp). */
+async function downloadQrCard(hotelName, room) {
+  const W = 800; const H = 1000;
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#d4d4d8'; g.lineWidth = 4; g.strokeRect(20, 20, W - 40, H - 40);
+  g.fillStyle = '#71717a'; g.textAlign = 'center'; g.font = '600 34px system-ui, sans-serif';
+  g.fillText(String(hotelName).toUpperCase(), W / 2, 110, W - 100);
+  g.fillStyle = '#111827'; g.font = '700 84px system-ui, sans-serif';
+  g.fillText(`Room ${room.number}`, W / 2, 220, W - 100);
+  const img = new Image();
+  img.src = await QRCode.toDataURL(room.portal_url, { margin: 1, width: 560 });
+  await img.decode();
+  g.drawImage(img, (W - 560) / 2, 270, 560, 560);
+  g.fillStyle = '#3f3f46'; g.font = '32px system-ui, sans-serif';
+  g.fillText('Scan for room service, requests & your bill', W / 2, 900, W - 100);
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = `QR-room-${String(room.number).replace(/[^\w-]/g, '_')}.png`;
+  a.click();
+}
+
 function QrSheet() {
   const { data } = useApi('/rooms/qr-sheet');
   const { hotel } = useAuth();
   const [imgs, setImgs] = useState({});
+  const [only, setOnly] = useState(null); // room id being printed alone, or null = all rooms
+  const [filter, setFilter] = useState('');
   useEffect(() => {
     if (!data) return;
     Promise.all(data.map(async (r) => [r.id, await QRCode.toDataURL(r.portal_url, { margin: 1, width: 240 })])).then((x) => setImgs(Object.fromEntries(x)));
   }, [data]);
+  // Print one card: hide the others, open the print dialog, show everything again afterwards.
+  useEffect(() => {
+    if (only == null) return undefined;
+    const done = () => setOnly(null);
+    window.addEventListener('afterprint', done);
+    const t = setTimeout(() => { window.print(); }, 100);
+    return () => { clearTimeout(t); window.removeEventListener('afterprint', done); };
+  }, [only]);
   if (!data) return <Loading />;
   // Same public domain the server uses for the QR codes (never the address this browser happens to be on).
   const origin = data[0]?.portal_url ? new URL(data[0].portal_url).origin : location.origin;
   const bookUrl = `${origin}/book/${hotel.slug}`;
+  const q = filter.trim().toLowerCase();
+  const shown = q ? data.filter((r) => String(r.number).toLowerCase().includes(q)) : data;
   return (
     <div>
       <div className="no-print mb-4 flex flex-wrap items-center gap-3">
-        <button className="btn-primary" onClick={() => window.print()}>Print QR cards</button>
+        <button className="btn-primary" onClick={() => { setOnly(null); window.print(); }}>{q ? `Print ${plural(shown.length, 'QR card')}` : 'Print all QR cards'}</button>
+        <input className="input w-44" placeholder="Find room number" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <span className="text-sm text-ink-500">Online booking page: <a className="link underline" href={bookUrl} target="_blank" rel="noreferrer">{bookUrl}</a></span>
       </div>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-        {data.map((r) => (
-          <div key={r.id} className="card break-inside-avoid p-4 text-center">
+      {only != null
+        ? <div className="no-print -mt-2 mb-4 flex items-center gap-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Printing room {data.find((r) => r.id === only)?.number} only.
+            <button className="btn-secondary btn-sm" onClick={() => setOnly(null)}>Show all rooms</button></div>
+        : <p className="no-print -mt-2 mb-4 text-xs text-ink-500">To print one room only (a new room, or a lost or damaged card), use <b>Print</b> on that room's card.</p>}
+      <div className={`grid gap-4 ${only != null ? 'qr-single' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'}`}>
+        {shown.map((r) => (
+          <div key={r.id} className={`card break-inside-avoid p-4 text-center ${only != null && only !== r.id ? 'no-print hidden' : ''}`}>
             <div className="text-xs font-semibold uppercase text-ink-400">{hotel.name}</div>
             <div className="num text-2xl">Room {r.number}</div>
             {imgs[r.id] && <img src={imgs[r.id]} alt={`QR for room ${r.number}`} className="mx-auto my-2 w-36" />}
             <div className="text-xs text-ink-600">Scan for room service, requests & your bill</div>
+            <div className="no-print mt-3 flex justify-center gap-2">
+              <button className="btn-secondary btn-sm" disabled={!imgs[r.id]} onClick={() => setOnly(r.id)}>Print</button>
+              <button className="btn-ghost btn-sm" onClick={() => downloadQrCard(hotel.name, r)}>Download</button>
+            </div>
           </div>
         ))}
       </div>

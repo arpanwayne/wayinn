@@ -10,6 +10,7 @@ import { normalizePhone } from './messages.js';
 import { parseReply } from './rateguard/rules.js';
 import { loadConfig, decide, decideAll, isApprover } from './rateguard/engine.js';
 import { ownerConfig, isOwnerPhone, parseOwnerCommand, ownerCommandText } from './owner.js';
+import { checkIdDocument, sniffMime } from './idcheck.js';
 
 export const DOC_MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 
@@ -49,6 +50,43 @@ async function reply(integ, to, text, deps) {
   try { await (deps.sendText || sendWhatsAppText)(integ, to, text); } catch (e) { console.error('WhatsApp reply failed:', e.message); }
 }
 
+/** The guest the desk last asked for documents on this phone number (Ask on WhatsApp), within 7 days. */
+export async function requestedGuest(hotelId, rawPhone, db = { one }) {
+  const d = String(normalizePhone(rawPhone) || rawPhone || '').replace(/\D/g, '');
+  if (d.length < 8) return null;
+  return db.one(
+    `SELECT g.id, g.full_name, COALESCE(dr.booking_id,
+            (SELECT s.booking_id FROM stays s WHERE s.guest_id = g.id AND s.status IN ('checked_in','reserved')
+              ORDER BY (s.status = 'checked_in') DESC, s.check_in_date LIMIT 1)) AS booking_id
+       FROM document_requests dr JOIN guests g ON g.id = dr.guest_id
+      WHERE dr.hotel_id = $1 AND right(dr.phone, 10) = right($2, 10) AND dr.created_at > now() - interval '7 days'
+      ORDER BY dr.id DESC LIMIT 1`, [hotelId, d]);
+}
+
+const RESEND = 'We could not read an ID in that picture. Please send a clear photo of the front of your ID (Aadhaar, passport, driving licence or voter ID), or the PDF.';
+
+/** After a WhatsApp document is saved: check that it is an ID, then thank the guest or ask for a clearer one. */
+async function afterSave(hotel, integ, docId, file, msg, guest, deps) {
+  let check = { status: 'unchecked' };
+  if (file.mime !== 'application/pdf') {
+    check = await (deps.idCheck || checkIdDocument)(file.data);
+    await one(`UPDATE guest_documents SET id_check = $2, id_check_note = $3,
+                      doc_type = CASE WHEN doc_type = 'id_proof' AND $4::text IS NOT NULL THEN $4 ELSE doc_type END
+                WHERE id = $1 RETURNING id`,
+      [docId, check.status === 'bad_file' ? 'not_id' : check.status, check.reason || null, check.status === 'ok' ? check.doc_type || null : null]);
+  }
+  if (check.status === 'not_id' || check.status === 'bad_file') {
+    await reply(integ, msg.from, RESEND, deps);
+    return;
+  }
+  // One thank-you per burst, not one per page of a multi-page document.
+  const recent = await one(`SELECT count(*)::int AS n FROM guest_documents WHERE hotel_id = $1 AND from_phone = $2 AND received_at > now() - interval '10 minutes'
+                              AND COALESCE(id_check, 'unchecked') <> 'not_id'`, [hotel.id, msg.from]);
+  if (recent.n <= 1) {
+    await reply(integ, msg.from, `Thank you${guest ? `, ${guest.full_name.split(' ')[0]}` : ''}. We have received your document at ${hotel.name}.`, deps);
+  }
+}
+
 async function saveDocument(hotel, integ, msg, profileName, deps) {
   const media = msg[msg.type];
   const caption = media?.caption || '';
@@ -56,27 +94,33 @@ async function saveDocument(hotel, integ, msg, profileName, deps) {
   if (dup) return 'duplicate';
   let file;
   try { file = await (deps.download || downloadWhatsAppMedia)(integ, media.id); } catch (e) {
+    console.error(`WhatsApp document from ${msg.from} for hotel ${hotel.id} could not be downloaded:`, e.message);
     await reply(integ, msg.from, 'Sorry, we could not receive that file. Please try sending it again.', deps);
     if (e instanceof ProviderError && e.retry) throw e; // let Meta redeliver the webhook
     return 'failed';
   }
-  const ext = DOC_MIME[file.mime || media.mime_type];
+  // Trust the bytes, not the label: Meta sometimes says application/octet-stream for a photo sent as a document.
+  const mime = sniffMime(file.data);
+  const ext = DOC_MIME[mime];
   if (!ext) {
+    console.warn(`WhatsApp document from ${msg.from} for hotel ${hotel.id} refused: type ${file.mime || media.mime_type || '?'}`);
     await reply(integ, msg.from, 'Please send your ID as a photo (JPG / PNG) or a PDF.', deps);
     return 'unsupported';
   }
-  const guest = await guestByPhone(hotel.id, msg.from);
-  const name = media.filename || `${guessDocType(caption)}-${msg.from}-${Date.now()}.${ext}`;
-  await one(
-    `INSERT INTO guest_documents (hotel_id, guest_id, booking_id, doc_type, source, status, file_name, mime_type, size_bytes, data, from_phone, from_name, note, wa_message_id)
-     VALUES ($1,$2,$3,$4,'whatsapp',$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING RETURNING id`,
-    [hotel.id, guest?.id ?? null, guest?.booking_id ?? null, guessDocType(caption), guest ? 'attached' : 'inbox', name.slice(0, 200),
-      file.mime || media.mime_type, file.data.length, file.data, msg.from, profileName || null, caption.slice(0, 300) || null, msg.id]);
-  // One thank-you per burst, not one per page of a multi-page document.
-  const recent = await one(`SELECT count(*)::int AS n FROM guest_documents WHERE hotel_id = $1 AND from_phone = $2 AND received_at > now() - interval '10 minutes'`, [hotel.id, msg.from]);
-  if (recent.n <= 1) {
-    await reply(integ, msg.from, `Thank you${guest ? `, ${guest.full_name.split(' ')[0]}` : ''}. We have received your document at ${hotel.name}.`, deps);
-  }
+  // The guest the desk asked for documents comes first; otherwise match by phone number.
+  const guest = (await requestedGuest(hotel.id, msg.from)) || (await guestByPhone(hotel.id, msg.from));
+  const base = (media.filename || '').replace(/\.[^.]*$/, '') || `${guessDocType(caption)}-${msg.from}-${Date.now()}`;
+  const row = await one(
+    `INSERT INTO guest_documents (hotel_id, guest_id, booking_id, doc_type, source, status, file_name, mime_type, size_bytes, data, from_phone, from_name, note, wa_message_id, id_check)
+     VALUES ($1,$2,$3,$4,'whatsapp',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING id`,
+    [hotel.id, guest?.id ?? null, guest?.booking_id ?? null, guessDocType(caption), guest ? 'attached' : 'inbox', `${base}.${ext}`.slice(-200),
+      mime, file.data.length, file.data, msg.from, profileName || null, caption.slice(0, 300) || null, msg.id, mime === 'application/pdf' ? 'unchecked' : 'pending']);
+  if (!row) return 'duplicate';
+  console.info(`WhatsApp document ${row.id} saved for hotel ${hotel.id} from ${msg.from} → ${guest ? `guest ${guest.id}` : 'inbox'}`);
+  // The ID check (OCR) takes a few seconds: run it after Meta gets its answer, so the webhook never times out.
+  const job = afterSave(hotel, { ...integ }, row.id, { data: file.data, mime }, msg, guest, deps)
+    .catch((e) => console.error(`ID check of WhatsApp document ${row.id} failed:`, e.message));
+  if (deps.background) deps.background.push(job);
   return guest ? 'attached' : 'inbox';
 }
 
@@ -197,9 +241,19 @@ export async function processWhatsAppWebhook(hotel, integ, body, deps = {}) {
 // that last sent a message to that person on the shared number (a housekeeper, a guest asked for ID, an
 // owner with a Rate Guard alert). People the shared number never messaged are ignored.
 // ---------------------------------------------------------------
-export async function hotelForSharedSender(from, db = { one }) {
+export async function hotelForSharedSender(from, db = { one }, { media = false } = {}) {
   const d = String(from || '').replace(/\D/g, '');
   if (d.length < 8) return null;
+  // A photo / PDF is the answer to "Ask on WhatsApp": it belongs to the hotel that asked, even if another hotel
+  // (an owner alert, a housekeeping message) wrote to this number later on the shared number.
+  if (media) {
+    const asked = await db.one(
+      `SELECT h.* FROM document_requests dr JOIN hotels h ON h.id = dr.hotel_id
+        WHERE right(dr.phone, 10) = right($1, 10) AND dr.created_at > now() - interval '7 days'
+          AND h.subscription_status NOT IN ('suspended','cancelled')
+        ORDER BY dr.id DESC LIMIT 1`, [d]);
+    if (asked) return asked;
+  }
   const last = await db.one(
     `SELECT h.* FROM notifications_outbox o JOIN hotels h ON h.id = o.hotel_id
       WHERE o.via = 'shared' AND right(o.recipient, 10) = right($1, 10)
@@ -233,7 +287,7 @@ export async function processSharedWebhook(shared, body, deps = {}) {
       const v = change.value || {};
       if (v.metadata?.phone_number_id && String(v.metadata.phone_number_id) !== String(shared.whatsapp_phone_number_id)) continue;
       for (const msg of v.messages || []) {
-        const hotel = await hotelForSharedSender(msg.from);
+        const hotel = await hotelForSharedSender(msg.from, undefined, { media: ['image', 'document'].includes(msg.type) });
         if (!hotel) { result.unknown_sender = (result.unknown_sender || 0) + 1; continue; }
         const one1 = { entry: [{ changes: [{ value: { ...v, messages: [msg] } }] }] };
         for (const [k, n] of Object.entries(await processWhatsAppWebhook(hotel, shared, one1, deps))) result[k] = (result[k] || 0) + n;
