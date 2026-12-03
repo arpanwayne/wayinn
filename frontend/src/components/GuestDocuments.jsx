@@ -23,18 +23,25 @@ export function IdCheckBadge({ doc }) {
 
 /** Opens one document in a modal (image or PDF). */
 export function DocViewer({ doc, onClose }) {
-  const [url, setUrl] = useState(null);
+  // The file is kept together with the document it belongs to. When the viewer closes, `doc` becomes null one
+  // render before the effect clean-up runs; reading doc.mime_type then crashed the whole page (blank screen).
+  const [shown, setShown] = useState(null); // { id, url }
   useEffect(() => {
     if (!doc) return undefined;
     let made;
-    blobUrl(`/guest-documents/${doc.id}/file`).then((u) => { made = u; setUrl(u); }).catch(() => setUrl(null));
-    return () => { setUrl(null); if (made) URL.revokeObjectURL(made); };
+    let live = true;
+    blobUrl(`/guest-documents/${doc.id}/file`).then((u) => { made = u; if (live) setShown({ id: doc.id, url: u }); else URL.revokeObjectURL(u); })
+      .catch(() => { if (live) setShown({ id: doc.id, url: null, failed: true }); });
+    return () => { live = false; setShown(null); if (made) URL.revokeObjectURL(made); };
   }, [doc]);
+  const file = doc && shown?.id === doc.id ? shown : null;
   return (
     <Modal open={!!doc} onClose={onClose} wide title={doc ? `${label(doc.doc_type)} · ${doc.guest_name || doc.from_phone || 'Unmatched'}` : ''}>
-      {!url ? <div className="py-10 text-center text-ink-400">Loading…</div>
-        : doc.mime_type === 'application/pdf' ? <iframe title={doc.file_name} src={url} className="h-[70vh] w-full rounded-lg" />
-          : <img src={url} alt={doc.file_name} className="mx-auto max-h-[70vh] rounded-lg" />}
+      {!doc ? null
+        : file?.failed ? <div className="py-10 text-center text-red-600">This file could not be opened.</div>
+          : !file?.url ? <div className="py-10 text-center text-ink-400">Loading…</div>
+            : doc.mime_type === 'application/pdf' ? <iframe title={doc.file_name} src={file.url} className="h-[70vh] w-full rounded-lg" />
+              : <img src={file.url} alt={doc.file_name} className="mx-auto max-h-[70vh] rounded-lg" />}
     </Modal>
   );
 }
