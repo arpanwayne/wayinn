@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import express from 'express';
+import { sniffMime } from '../lib/idcheck.js';
 import { z } from 'zod';
 import { one, many } from '../db.js';
 import { parse } from '../lib/validate.js';
@@ -22,7 +24,38 @@ r.use('/hotel', requireStaff);
 r.get('/hotel', async (req, res) => {
   const h = req.hotel;
   const plan = h.plan_id ? await one('SELECT code, name, max_rooms, max_staff FROM plans WHERE id = $1', [h.plan_id]) : null;
-  res.json({ ...h, tax: taxSettings(h), plan });
+  const logo = await one('SELECT updated_at FROM hotel_logos WHERE hotel_id = $1', [h.id]);
+  res.json({ ...h, tax: taxSettings(h), plan, has_logo: !!logo, logo_updated_at: logo?.updated_at || null });
+});
+
+// ---------------------------------------------------------------
+// Hotel logo (Setup → Hotel & tax). Printed on invoices. Saved as a PNG of at most 800 × 400 px.
+// ---------------------------------------------------------------
+r.get('/hotel/logo', async (req, res) => {
+  const l = await one('SELECT mime_type, data FROM hotel_logos WHERE hotel_id = $1', [req.hotelId]);
+  if (!l) return res.status(404).json({ error: 'No logo' });
+  res.set({ 'content-type': l.mime_type, 'cache-control': 'private, no-cache' });
+  res.send(l.data);
+});
+
+r.put('/hotel/logo', requirePerm('hotel.settings'), express.raw({ type: () => true, limit: 5 * 1024 * 1024 }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw badRequest('The file is empty');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(sniffMime(req.body))) throw badRequest('Upload the logo as a PNG, JPG or WebP picture');
+  const sharp = (await import('sharp')).default;
+  let png;
+  try {
+    png = await sharp(req.body, { failOn: 'none' }).rotate().resize({ width: 800, height: 400, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+  } catch { throw badRequest('This picture could not be read. Try another file.'); }
+  await one(`INSERT INTO hotel_logos (hotel_id, mime_type, data) VALUES ($1,'image/png',$2)
+             ON CONFLICT (hotel_id) DO UPDATE SET mime_type = EXCLUDED.mime_type, data = EXCLUDED.data, updated_at = now() RETURNING hotel_id`, [req.hotelId, png]);
+  await audit(req, 'hotel.logo_updated', 'hotel', req.hotelId, { bytes: png.length });
+  res.json({ ok: true, has_logo: true });
+});
+
+r.delete('/hotel/logo', requirePerm('hotel.settings'), async (req, res) => {
+  await query('DELETE FROM hotel_logos WHERE hotel_id = $1', [req.hotelId]);
+  await audit(req, 'hotel.logo_removed', 'hotel', req.hotelId);
+  res.json({ ok: true, has_logo: false });
 });
 
 const settingsSchema = z.object({

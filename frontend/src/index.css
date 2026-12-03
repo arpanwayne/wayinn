@@ -226,7 +226,13 @@
 @media print {
   .no-print { display: none !important; }
   body { background: white; }
+  /* One room's QR card printed alone: centred and larger */
+  .qr-single { display: flex !important; justify-content: center; padding-top: 2cm; }
+  .qr-single > .card { width: 9cm; padding: 0.8cm; border: 1px solid #d4d4d8; box-shadow: none; }
+  .qr-single > .card img { width: 6.5cm; }
 }
+.qr-single { display: flex; justify-content: center; }
+.qr-single > .card { width: 18rem; }
 
 /*
   Tailwind v3 spacing for space-y-*: the gap is a top margin on every visible item after the first.

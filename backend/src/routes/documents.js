@@ -11,11 +11,14 @@ import { loadIntegrations, loadPlatformWhatsApp, whatsappInboundReady, safeEqual
 import { processWhatsAppWebhook, processSharedWebhook, DOC_MIME } from '../lib/inbound.js';
 import { MAX_DOC_BYTES } from '../lib/providers.js';
 import { queueNotification } from '../lib/notify.js';
+import { normalizePhone } from '../lib/messages.js';
+import { checkIdDocument } from '../lib/idcheck.js';
+import { HttpError } from '../lib/errors.js';
 
 const r = Router();
 
 const DOC_TYPES = ['id_proof', 'aadhaar', 'passport', 'driving_licence', 'voter_id', 'pan', 'visa', 'other'];
-const COLS = `d.id, d.guest_id, d.booking_id, d.doc_type, d.source, d.status, d.file_name, d.mime_type, d.size_bytes, d.from_phone, d.from_name, d.note,
+const COLS = `d.id, d.guest_id, d.booking_id, d.doc_type, d.source, d.status, d.file_name, d.mime_type, d.size_bytes, d.from_phone, d.from_name, d.note, d.id_check, d.id_check_note,
               d.received_at, g.full_name AS guest_name, b.ref AS booking_ref`;
 const FROM = 'FROM guest_documents d LEFT JOIN guests g ON g.id = d.guest_id LEFT JOIN bookings b ON b.id = d.booking_id';
 
@@ -78,6 +81,9 @@ r.get('/guest-documents', requirePerm('guests.manage'), async (req, res) => {
   if (req.query.status === 'inbox') where.push(`d.status = 'inbox'`);
   if (req.query.guest_id) { vals.push(idParam(req.query.guest_id)); where.push(`d.guest_id = $${vals.length}`); }
   if (req.query.booking_id) { vals.push(idParam(req.query.booking_id)); where.push(`d.booking_id = $${vals.length}`); }
+  if (req.query.source === 'whatsapp') where.push(`d.source = 'whatsapp'`);
+  // ?recent_hours=48 → what arrived lately (Front desk shows WhatsApp arrivals, matched or not)
+  if (req.query.recent_hours) { vals.push(Math.min(Math.max(Number(req.query.recent_hours) || 48, 1), 720)); where.push(`d.received_at > now() - make_interval(hours => $${vals.length}::int)`); }
   res.json(await many(`SELECT ${COLS} ${FROM} WHERE ${where.join(' AND ')} ORDER BY d.received_at DESC LIMIT 200`, vals));
 });
 
@@ -96,22 +102,38 @@ r.get('/guest-documents/:id/file', requirePerm('guests.manage'), async (req, res
 });
 
 // Upload from the desk: raw file bytes in the body, details in the query string.
-r.post('/guest-documents', requirePerm('guests.manage'), express.raw({ type: Object.keys(DOC_MIME), limit: MAX_DOC_BYTES }), async (req, res) => {
-  const mime = String(req.get('content-type') || '').split(';')[0];
-  if (!DOC_MIME[mime]) throw badRequest('Upload a JPG, PNG, WebP or PDF file');
+// The file must really be a JPG / PNG / WebP / PDF, and a photo must read like an ID (lib/idcheck.js).
+// A photo that fails the check is refused (422, details.code = 'not_id') unless the desk sends override=true
+// with a reason; then it is saved marked "not verified" and the override is written to the activity log.
+r.post('/guest-documents', requirePerm('guests.manage'), express.raw({ type: () => true, limit: MAX_DOC_BYTES }), async (req, res) => {
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw badRequest('The file is empty');
   const q = parse(z.object({
     guest_id: z.coerce.number().int().optional(), booking_id: z.coerce.number().int().optional(),
     doc_type: z.enum(DOC_TYPES).default('id_proof'), filename: z.string().max(200).optional(),
+    override: z.enum(['true', 'false']).optional(), reason: z.string().trim().max(200).optional(),
   }), req.query);
   if (q.guest_id && !(await one('SELECT id FROM guests WHERE id = $1 AND hotel_id = $2', [q.guest_id, req.hotelId]))) throw badRequest('Unknown guest');
   if (q.booking_id && !(await one('SELECT id FROM bookings WHERE id = $1 AND hotel_id = $2', [q.booking_id, req.hotelId]))) throw badRequest('Unknown booking');
+  const check = await (req.app.locals.idCheck || checkIdDocument)(req.body);
+  if (check.status === 'bad_file') throw badRequest('Upload a JPG, PNG, WebP or PDF file. This file is not a real photo or PDF.', { code: 'bad_file' });
+  const mime = check.mime;
+  const override = q.override === 'true';
+  if (check.status === 'not_id') {
+    if (!override) throw new HttpError(422, `This does not look like an ID document. ${check.reason}.`, { code: 'not_id', reason: check.reason });
+    if (!q.reason) throw badRequest('Say why this file is saved although it is not recognised as an ID');
+  }
+  const idCheck = check.status === 'not_id' ? 'override' : check.status;
+  // A generic "ID proof" takes the type the check recognised (Aadhaar, PAN…); a type the desk chose is kept.
+  const docType = q.doc_type === 'id_proof' && check.status === 'ok' && check.doc_type ? check.doc_type : q.doc_type;
+  const name = (q.filename || docType).replace(/\.[^.]*$/, '');
   const d = await one(
-    `INSERT INTO guest_documents (hotel_id, guest_id, booking_id, doc_type, source, status, file_name, mime_type, size_bytes, data, uploaded_by, attached_by)
-     VALUES ($1,$2,$3,$4,'upload',$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-    [req.hotelId, q.guest_id ?? null, q.booking_id ?? null, q.doc_type, q.guest_id ? 'attached' : 'inbox',
-      q.filename || `${q.doc_type}.${DOC_MIME[mime]}`, mime, req.body.length, req.body, req.user.id, q.guest_id ? req.user.id : null]);
-  await audit(req, 'guest_document.uploaded', 'guest_document', d.id, { guest_id: q.guest_id, type: q.doc_type });
+    `INSERT INTO guest_documents (hotel_id, guest_id, booking_id, doc_type, source, status, file_name, mime_type, size_bytes, data, uploaded_by, attached_by, id_check, id_check_note)
+     VALUES ($1,$2,$3,$4,'upload',$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+    [req.hotelId, q.guest_id ?? null, q.booking_id ?? null, docType, q.guest_id ? 'attached' : 'inbox',
+      `${name}.${DOC_MIME[mime]}`.slice(-200), mime, req.body.length, req.body, req.user.id, q.guest_id ? req.user.id : null,
+      idCheck, idCheck === 'override' ? `Not recognised as an ID; saved anyway: ${q.reason}` : check.reason || null]);
+  await audit(req, idCheck === 'override' ? 'guest_document.uploaded_unverified' : 'guest_document.uploaded', 'guest_document', d.id,
+    { guest_id: q.guest_id, type: docType, id_check: idCheck, ...(idCheck === 'override' ? { reason: q.reason } : {}) });
   res.status(201).json(await one(`SELECT ${COLS} ${FROM} WHERE d.id = $1`, [d.id]));
 });
 
@@ -147,9 +169,16 @@ r.post('/guests/:id/request-documents', requirePerm('guests.manage'), async (req
   const g = await one('SELECT id, full_name, phone FROM guests WHERE id = $1 AND hotel_id = $2', [idParam(req.params.id), req.hotelId]);
   if (!g) throw notFound();
   if (!g.phone) throw conflict('This guest has no phone number');
+  const phone = normalizePhone(g.phone);
+  if (!phone) throw conflict(`The guest's phone number "${g.phone}" is not a valid mobile number. Fix it on the guest first.`);
   if (!req.hotel.settings?.notifications?.whatsapp) throw conflict('WhatsApp messages are off. Switch them on in Setup → Messages & payments.');
+  const bookingId = req.body?.booking_id ? Number(req.body.booking_id) : null;
+  if (bookingId && !(await one('SELECT id FROM bookings WHERE id = $1 AND hotel_id = $2 AND guest_id = $3', [bookingId, req.hotelId, g.id]))) throw badRequest('Unknown booking');
+  // Remember who asked, so the photo the guest sends back is saved on this guest (and booking).
+  await one('INSERT INTO document_requests (hotel_id, guest_id, booking_id, phone, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+    [req.hotelId, g.id, bookingId, phone, req.user.id]);
   await queueNotification(req.hotelId, { phone: g.phone, full_name: g.full_name }, 'checkin_documents_request', { hotel: req.hotel.name });
-  await audit(req, 'guest_document.requested', 'guest', g.id);
+  await audit(req, 'guest_document.requested', 'guest', g.id, { booking_id: bookingId });
   res.json({ ok: true });
 });
 
