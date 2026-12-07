@@ -64,6 +64,8 @@ export default function GuestPortal() {
   if (err) return <div className="flex min-h-screen items-center justify-center p-6 text-center text-ink-600">{err}</div>;
   if (!info) return <div className="flex min-h-screen items-center justify-center text-ink-400">Loading…</div>;
   const items = info.menu.items.filter((i) => cat === 'all' || i.category_id === Number(cat));
+  const kitchen = info.kitchen || { open: true };
+  const canOrder = info.occupied && kitchen.open !== false;
   const subtotal = cart.reduce((a, c) => a + c.unit * c.quantity, 0);
   const add = (i, variant) => {
     const v = variant || i.variants[0];
@@ -88,6 +90,12 @@ export default function GuestPortal() {
 
       {tab === 'menu' && (
         <div className="p-4">
+          {kitchen.open_time && (
+            <div className={`mb-3 rounded-lg px-3 py-2 text-sm ${kitchen.open ? 'bg-green-50 text-green-800' : 'bg-amber-50 text-amber-900'}`}>
+              {kitchen.open ? `Kitchen open · room service ${kitchen.open_time}–${kitchen.close_time}`
+                : `The kitchen is closed now. Room service is from ${kitchen.open_time} to ${kitchen.close_time}.`}
+            </div>
+          )}
           <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
             <button onClick={() => setCat('all')} className={`chip ${cat === 'all' ? 'chip-on' : ''}`}>All</button>
             {info.menu.categories.map((c) => <button key={c.id} onClick={() => setCat(String(c.id))} className={`chip ${cat === String(c.id) ? 'chip-on' : ''}`}>{c.name}</button>)}
@@ -100,12 +108,12 @@ export default function GuestPortal() {
                     <div className="flex items-center gap-1.5 font-semibold">{i.is_veg !== null && <span className={`h-2.5 w-2.5 rounded-xs border-2 ${i.is_veg ? 'border-green-600' : 'border-red-600'}`} />}{i.name}</div>
                     {i.description && <div className="text-xs text-ink-500">{i.description}</div>}
                     {!i.variants.length && <div className="mt-1 text-sm">{rupees0(i.price_paise)}</div>}
-                    {i.variants.length > 0 && !(i.available && info.occupied) && <div className="mt-1 text-sm">{i.variants.map((v) => `${v.name} ${rupees0(v.price_paise)}`).join(' · ')}</div>}
+                    {i.variants.length > 0 && !(i.available && canOrder) && <div className="mt-1 text-sm">{i.variants.map((v) => `${v.name} ${rupees0(v.price_paise)}`).join(' · ')}</div>}
                   </div>
-                  {i.available && info.occupied && !i.variants.length && <button className="btn-secondary btn-sm" onClick={() => add(i)}>Add</button>}
+                  {i.available && canOrder && !i.variants.length && <button className="btn-secondary btn-sm" onClick={() => add(i)}>Add</button>}
                   {!i.available && <span className="text-xs text-ink-400">Unavailable</span>}
                 </div>
-                {i.available && info.occupied && i.variants.length > 0 && (
+                {i.available && canOrder && i.variants.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-2">{i.variants.map((v) => <button key={v.name} className="btn-secondary btn-sm" onClick={() => add(i, v)}>{v.name} · {rupees0(v.price_paise)}</button>)}</div>
                 )}
               </div>
@@ -171,7 +179,7 @@ export default function GuestPortal() {
         </div>
       )}
 
-      {cart.length > 0 && tab === 'menu' && (
+      {cart.length > 0 && canOrder && tab === 'menu' && (
         <div className="fixed inset-x-0 bottom-0 mx-auto max-w-md border-t border-ink-100 bg-white p-4 shadow-2xl">
           <div className="mb-2 max-h-32 space-y-1 overflow-y-auto text-sm">
             {cart.map((c) => (

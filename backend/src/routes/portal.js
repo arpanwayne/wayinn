@@ -17,6 +17,7 @@ import { taxSettings } from '../lib/money.js';
 import { loadIntegrations, razorpayReady } from '../lib/integrations.js';
 import { stayEstimate, depositAmount, createRazorpayOrder, checkoutSignatureOk, webhookSignatureOk, markOnlinePaymentPaid } from '../lib/razorpay.js';
 import { queueNotification } from '../lib/notify.js';
+import { kitchenStatus, kitchenClosedMessage } from '../lib/kitchen.js';
 
 const r = Router();
 const verifyLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
@@ -60,6 +61,7 @@ r.get('/portal/:token', publicLimiter, async (req, res) => {
     occupied: !!stay,
     menu: await qrMenu(room.hotel_id),
     food_tax_rate: taxSettings({ settings: room.settings }).food_rate,
+    kitchen: kitchenStatus({ settings: room.settings, timezone: room.timezone }),
   });
 });
 
@@ -152,6 +154,8 @@ const guestOrderBody = z.object({ items: z.array(orderItemInput).min(1).max(30),
 /** Place a room-service order for a checked-in stay: goes to the kitchen and onto the room bill. */
 async function placeGuestOrder(req, stay, b) {
   const hotel = await one('SELECT * FROM hotels WHERE id = $1', [stay.hotel_id]);
+  const kitchen = kitchenStatus(hotel);
+  if (!kitchen.open) throw conflict(kitchenClosedMessage(kitchen));
   const open = await one(`SELECT count(*)::int AS n FROM orders WHERE stay_id = $1 AND status NOT IN ('delivered','cancelled')`, [stay.id]);
   if (open.n >= MAX_OPEN_ORDERS) throw conflict('You already have orders on the way. Please wait for them or call reception.');
   const order = await tx(async (db) => {

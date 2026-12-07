@@ -87,6 +87,9 @@ const settingsSchema = z.object({
     discount_alert_pct: z.number().min(0).max(100).optional(),
     registration_fields: z.array(z.object({ key: z.string(), label: z.string(), required: z.boolean().default(false) })).optional(),
     invoice_footer: z.string().optional(),
+    // Kitchen timings (hotel's local time). null = kitchen open all day. Guest QR food orders are refused outside them.
+    kitchen_hours: z.object({ open: z.string().regex(TIME_RE, 'Time like 07:00'), close: z.string().regex(TIME_RE, 'Time like 23:00') })
+      .refine((k) => k.open !== k.close, 'Kitchen opening and closing time cannot be the same').nullable(),
     // Guest messages: which channels the hotel pays for (keys are added by Wayne E Solutions).
     notifications: z.object({ whatsapp: z.boolean().default(false), sms: z.boolean().default(false), email: z.boolean().default(false) }).optional(),
     // Staff without a login (housekeeping, maintenance) get alerts on these numbers.
