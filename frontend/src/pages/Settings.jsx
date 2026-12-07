@@ -58,7 +58,11 @@ function HotelProfile() {
   const set = (p) => setF({ ...f, ...p });
   const setTax = (p) => setF({ ...f, tax: { ...f.tax, ...p } });
   const setS = (p) => setF({ ...f, settings: { ...f.settings, ...p } });
+  const kitchen = f.settings.kitchen_hours || { open: '', close: '' };
+  const setKitchen = (p) => setS({ kitchen_hours: { ...kitchen, ...p } });
   const save = () => run(async () => {
+    if (!!kitchen.open !== !!kitchen.close) throw new Error('Set both kitchen opening and closing time, or clear both');
+    if (kitchen.open && kitchen.open === kitchen.close) throw new Error('Kitchen opening and closing time cannot be the same');
     await api.put('/hotel', {
       name: f.name, legal_name: f.legal_name, gstin: f.gstin || '', address: f.address, city: f.city, state: f.state, state_code: f.state_code,
       phone: f.phone, email: f.email, checkin_time: f.checkin_time.slice(0, 5), checkout_time: f.checkout_time.slice(0, 5), invoice_prefix: f.invoice_prefix,
@@ -66,6 +70,7 @@ function HotelProfile() {
         tax: { room_slabs: f.tax.room_slabs, food_rate: Number(f.tax.food_rate), service_rate: Number(f.tax.service_rate) },
         qr_orders_require_accept: f.settings.qr_orders_require_accept === true, qr_show_bill: f.settings.qr_show_bill !== false,
         discount_alert_pct: Number(f.settings.discount_alert_pct ?? 20), invoice_footer: f.settings.invoice_footer || '',
+        kitchen_hours: kitchen.open && kitchen.close ? { open: kitchen.open, close: kitchen.close } : null,
       },
     });
     reload();
@@ -75,7 +80,7 @@ function HotelProfile() {
       <HotelLogo initial={!!data?.has_logo} />
       <div className="card grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
         <Field label="Hotel name"><input className="input" value={f.name} onChange={(e) => set({ name: e.target.value })} /></Field>
-        <Field label="Legal name"><input className="input" value={f.legal_name || ''} onChange={(e) => set({ legal_name: e.target.value })} /></Field>
+        <Field label="Name"><input className="input" value={f.legal_name || ''} onChange={(e) => set({ legal_name: e.target.value })} /></Field>
         <Field label="GSTIN"><input className="input uppercase" maxLength={15} value={f.gstin || ''} onChange={(e) => {
           const gstin = e.target.value.toUpperCase();
           set(/^\d{2}/.test(gstin) ? { gstin, state_code: gstin.slice(0, 2) } : { gstin });
@@ -92,6 +97,11 @@ function HotelProfile() {
         <Field label="Email (optional)"><input className="input" value={f.email || ''} onChange={(e) => set({ email: e.target.value })} /></Field>
         <Field label="Check-in time"><input type="time" className="input" value={f.checkin_time.slice(0, 5)} onChange={(e) => set({ checkin_time: e.target.value })} /></Field>
         <Field label="Check-out time"><input type="time" className="input" value={f.checkout_time.slice(0, 5)} onChange={(e) => set({ checkout_time: e.target.value })} /></Field>
+        <Field label="Kitchen opens"><input type="time" className="input" value={kitchen.open || ''} onChange={(e) => setKitchen({ open: e.target.value })} /></Field>
+        <Field label="Kitchen closes"><input type="time" className="input" value={kitchen.close || ''} onChange={(e) => setKitchen({ close: e.target.value })} />
+          <div className="mt-1 text-xs text-ink-500">{kitchen.open && kitchen.close
+            ? <>Guests can order from the room QR {kitchen.open}–{kitchen.close}. <button type="button" className="underline" onClick={() => setS({ kitchen_hours: null })}>Clear</button></>
+            : 'Leave empty if the kitchen is open all day'}</div></Field>
         <Field label="Invoice prefix"><input className="input" maxLength={6} value={f.invoice_prefix} onChange={(e) => set({ invoice_prefix: e.target.value })} /></Field>
         <Field label="Invoice footer" className="sm:col-span-2"><input className="input" value={f.settings.invoice_footer || ''} onChange={(e) => setS({ invoice_footer: e.target.value })} placeholder="Thank you for staying with us" /></Field>
       </div>
