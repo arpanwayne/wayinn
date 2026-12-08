@@ -18,6 +18,8 @@ CREATE TABLE ota_sync (
   last_booking_poll_at TIMESTAMPTZ,
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- One channel manager property belongs to one hotel only (else one hotel could read another's bookings).
+CREATE UNIQUE INDEX ota_sync_property_uq ON ota_sync (provider, property_id) WHERE property_id IS NOT NULL;
 
 -- Which room type and rate plan at the channel manager each Wayinn room type is.
 CREATE TABLE ota_sync_rooms (

@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { useApi } from '../lib/hooks.js';
 import { api } from '../lib/api.js';
 import { fmtDate, fmtDateTime, ago, label } from '../lib/format.js';
-import { Loading, Field, Badge, Empty, Stat, ErrorBox, Modal, useAction } from '../components/ui.jsx';
+import { Loading, Badge, Empty, Stat, ErrorBox, Modal, useAction } from '../components/ui.jsx';
 
 const inr = (p) => (p === null || p === undefined ? '—' : `₹${Math.round(Number(p) / 100).toLocaleString('en-IN')}`);
 const MODE = {
@@ -28,7 +28,7 @@ export default function OtaSync() {
     if (!data) return;
     setChannels(data.channels.map((c) => ({ channel: c.channel, name: c.name, mode: c.mode })));
     setLink({
-      enabled: data.sync.enabled, property_id: data.sync.property_id || '', push_availability: data.sync.push_availability, import_bookings: data.sync.import_bookings,
+      enabled: data.sync.enabled, push_availability: data.sync.push_availability, import_bookings: data.sync.import_bookings,
       rooms: data.mapping.map((m) => ({ room_type_id: m.room_type_id, name: m.name, cm_room_type_id: m.cm_room_type_id || '', cm_rate_plan_id: m.cm_rate_plan_id || '' })),
     });
   }, [data]);
@@ -46,7 +46,7 @@ export default function OtaSync() {
 
   const saveChannels = () => run(async () => { await api.put('/ota-sync/channels', channels); reload(); }, 'Sites saved');
   const saveLink = () => run(async () => {
-    await api.put('/ota-sync', { enabled: link.enabled, property_id: link.property_id.trim() || null, push_availability: link.push_availability, import_bookings: link.import_bookings });
+    await api.put('/ota-sync', { enabled: link.enabled, push_availability: link.push_availability, import_bookings: link.import_bookings });
     await api.put('/ota-sync/rooms', link.rooms.map((r) => ({ room_type_id: r.room_type_id, cm_room_type_id: r.cm_room_type_id || null, cm_rate_plan_id: r.cm_rate_plan_id || null })));
     reload();
   }, 'Saved');
@@ -127,12 +127,11 @@ export default function OtaSync() {
 
       <div className="card space-y-3 p-4">
         <h2>Channel manager link</h2>
-        <p className="text-xs text-ink-500">Usually filled in by Wayne E Solutions. Each Wayinn room type is linked to its room type and rate plan in the channel manager; only linked rooms are sent.</p>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Property ID" hint="As shown in the channel manager" className="sm:col-span-2">
-            <input className="input font-mono" value={link.property_id} onChange={(e) => setLink({ ...link, property_id: e.target.value })} placeholder="e.g. 7c1e…-…" />
-          </Field>
-          <div className="flex items-end"><button className="btn-secondary" disabled={busy || !s.property_id} onClick={loadCatalog}>Load rooms from channel manager</button></div>
+        <p className="text-xs text-ink-500">Set up by Wayne E Solutions. Each Wayinn room type is linked to its room type and rate plan in the channel manager; only linked rooms are sent.</p>
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="text-ink-500">Property ID:</span>
+          {s.property_id ? <code className="text-xs">{s.property_id}</code> : <span className="text-amber-600">Not linked yet. Wayne E Solutions links it from the Platform.</span>}
+          <button className="btn-secondary btn-sm" disabled={busy || !s.property_id} onClick={loadCatalog}>Load rooms from channel manager</button>
         </div>
         <table className="table">
           <thead><tr><th>Wayinn room type</th><th>Channel manager room type</th><th>Rate plan</th></tr></thead>

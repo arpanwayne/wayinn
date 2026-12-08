@@ -270,12 +270,16 @@ export async function importRevision(hotel, rev, mapping) {
     // A change to a booking Wayinn never saw (e.g. made before the hotel was connected): save it as new.
   }
   try {
-    const dup = await one(`SELECT id FROM bookings WHERE hotel_id = $1 AND source = $2 AND external_ref = $3`, [hotel.id, b.channel, b.external_ref]);
-    if (dup) {
-      await record(hotel.id, rev, { booking_id: dup.id, status: 'imported', note: 'Already in Wayinn' });
+    const made = await tx(async (db) => {
+      await db.query('SELECT id FROM hotels WHERE id = $1 FOR UPDATE', [hotel.id]); // same lock as createChannelBooking: no double import
+      const dup = await db.one(`SELECT id, ref FROM bookings WHERE hotel_id = $1 AND source = $2 AND external_ref = $3`, [hotel.id, b.channel, b.external_ref]);
+      if (dup) return { id: dup.id, ref: dup.ref, duplicate: true };
+      return createChannelBooking(db, hotel.id, b, { allowOverbook: true });
+    });
+    if (made.duplicate) {
+      await record(hotel.id, rev, { booking_id: made.id, status: 'imported', note: 'Already in Wayinn' });
       return 'imported';
     }
-    const made = await tx((db) => createChannelBooking(db, hotel.id, b, { allowOverbook: true }));
     await record(hotel.id, rev, { booking_id: made.id, status: made.overbooked ? 'needs_attention' : 'imported', note: made.overbooked ? 'Overbooked: no room of this type was free' : `Booking ${made.ref}` });
     if (made.overbooked) {
       await tellOwner(hotel, { ota: rev.ota_name || 'OTA', code: b.external_ref, problem: `no free room of that type for ${b.check_in_date} (overbooked), saved as ${made.ref} at ${inr(b.rooms.reduce((a, r) => a + r.nightly_rate_paise, 0))} a night` });

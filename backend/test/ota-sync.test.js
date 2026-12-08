@@ -21,7 +21,7 @@ const RUN = Date.now().toString(36); // OTA codes unique per test run (old test 
 const code = (n) => `OTA-T${RUN}-${n}`;
 const today = hotelToday('Asia/Kolkata');
 const realFetch = globalThis.fetch;
-let server, base, platformTok, settingsBefore;
+let server, base, platformTok, settingsBefore, otherHotel;
 const tok = {};
 const cm = { calls: [], feed: [], acked: [], warnings: [], fail: null };
 
@@ -90,6 +90,7 @@ after(async () => {
   delete process.env.CHANNEX_API_KEY;
   delete process.env.CHANNEX_API_BASE;
   await reset();
+  if (otherHotel) await pool.query('DELETE FROM hotels WHERE id = $1', [otherHotel]);
   await pool.query('UPDATE hotels SET settings = $1 WHERE id = 1', [JSON.stringify(settingsBefore)]);
   server.close(); await pool.end();
 });
@@ -117,7 +118,7 @@ test('helpers: money as rupee strings, OTA names, booking sources, templates', (
   assert.deepEqual(vals.map((v) => [v.date_from, v.date_to, v.rate]), [['2027-01-01', '2027-01-02', '1000.00'], ['2027-01-03', '2027-01-03', '1200.00']]);
 });
 
-test('setup: owner links the property, maps rooms, lists channels; OYO / Treebo stay watch-only', async () => {
+test('setup: only the super admin links the property (one hotel each); owner maps rooms and lists channels; OYO / Treebo stay watch-only', async () => {
   const first = await call('GET', '/api/ota-sync', undefined, tok.owner);
   assert.equal(first.status, 200);
   assert.equal(first.data.addon, false);
@@ -127,11 +128,32 @@ test('setup: owner links the property, maps rooms, lists channels; OYO / Treebo 
   assert.equal((await call('PUT', '/api/ota-sync', { enabled: true }, tok.owner)).status, 402);
   assert.equal((await call('PATCH', '/api/platform/hotels/1/addons', { rate_guard: true }, platformTok)).status, 200);
 
-  assert.equal((await call('PUT', '/api/ota-sync', { property_id: 'bad id!' }, tok.owner)).status, 400);
-  assert.equal((await call('PUT', '/api/ota-sync', { property_id: PROP, import_bookings: false }, tok.owner)).status, 400, 'room counts need booking import');
-  const saved = await call('PUT', '/api/ota-sync', { property_id: PROP, enabled: true }, tok.owner);
-  assert.equal(saved.status, 200);
-  assert.equal(saved.data.status, 'draft');
+  assert.equal((await call('PUT', '/api/ota-sync', { import_bookings: false }, tok.owner)).status, 400, 'room counts need booking import');
+  // The owner can never set the property id: one hotel must not point Wayinn at another hotel's property.
+  const own = await call('PUT', '/api/ota-sync', { property_id: PROP, enabled: true }, tok.owner);
+  assert.equal(own.status, 200);
+  assert.equal(own.data.property_id, null);
+  assert.equal(own.data.status, 'draft');
+  assert.equal((await call('GET', '/api/ota-sync/catalog', undefined, tok.owner)).status, 400, 'no property linked yet');
+
+  // Only the super admin links it, and one property belongs to one hotel.
+  assert.equal((await call('PATCH', '/api/platform/hotels/1/ota-sync', { property_id: 'bad id!' }, platformTok)).status, 400);
+  assert.equal((await call('PATCH', '/api/platform/hotels/1/ota-sync', { status: 'live' }, platformTok)).status, 409, 'no property yet');
+  const plans = (await call('GET', '/api/platform/plans', undefined, platformTok)).data;
+  const slug = `ota-other-${Date.now().toString(36)}`;
+  const other = await call('POST', '/api/platform/hotels', { name: 'Other Inn', slug, plan_id: plans[0].id, owner: { name: 'O Owner', email: `${slug}@x.in`, password: 'Password1' } }, platformTok);
+  assert.equal(other.status, 201, JSON.stringify(other.data));
+  otherHotel = other.data.id ?? other.data.hotel?.id;
+  assert.equal((await call('PATCH', `/api/platform/hotels/${otherHotel}/ota-sync`, { property_id: PROP }, platformTok)).status, 200);
+  const taken = await call('PATCH', '/api/platform/hotels/1/ota-sync', { property_id: PROP }, platformTok);
+  assert.equal(taken.status, 409);
+  assert.match(taken.data.error, /Other Inn/);
+  assert.equal((await call('PATCH', `/api/platform/hotels/${otherHotel}/ota-sync`, { property_id: null }, platformTok)).status, 200);
+  const linked = await call('PATCH', '/api/platform/hotels/1/ota-sync', { property_id: PROP }, platformTok);
+  assert.equal(linked.status, 200);
+  assert.equal(linked.data.property_id, PROP);
+  assert.equal(linked.data.status, 'draft');
+  assert.equal((await call('PATCH', '/api/platform/hotels/1/ota-sync', { status: 'live' }, platformTok)).status, 409, 'no rooms mapped yet');
 
   const cat = await call('GET', '/api/ota-sync/catalog', undefined, tok.owner);
   assert.equal(cat.status, 200);

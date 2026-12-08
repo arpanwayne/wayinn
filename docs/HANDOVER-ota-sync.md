@@ -61,14 +61,14 @@ Then: Platform → hotel → WhatsApp → **Create missing templates** (new: `ot
 
 1. Platform → Rate Guard & Google: the hotel's **Rate Guard add-on** must be on.
 2. In Channex: create the hotel's property, its room types and one rate plan per room type, and connect the hotel's OTAs there (each OTA asks the hotel to approve the channel manager in its extranet).
-3. Support login as the hotel → **Rates → OTA sync**:
-   - paste the Channex **Property ID**, Save,
+3. Platform → **OTA sync** → paste the hotel's Channex **Property ID** in its row → Save. (Only the super admin can do this. One property id can belong to one hotel only.)
+4. Support login as the hotel → **Rates → OTA sync**:
    - **Load rooms from channel manager**, link each Wayinn room type to its Channex room type + rate plan, Save,
    - under "Where you sell" keep MakeMyTrip, Booking.com… as **Auto update**; add OYO / Treebo if the hotel is on them (they are always **Watch only**), Save sites,
    - tick **Send my rates to the OTAs**, Save,
    - **What would be sent** shows how many nights will go out.
-4. Platform → **OTA sync** → set the hotel to **live**. Within a minute the "Messages to the channel manager" table shows `Sent`.
-5. Check one date in the Channex dashboard and on one OTA extranet: same rate as the Wayinn rate calendar (before GST).
+5. Platform → **OTA sync** → set the hotel to **live**. Within a minute the "Messages to the channel manager" table shows `Sent`.
+6. Check one date in the Channex dashboard and on one OTA extranet: same rate as the Wayinn rate calendar (before GST).
 
 ---
 
@@ -87,6 +87,8 @@ Then: Platform → hotel → WhatsApp → **Create missing templates** (new: `ot
 - A booking for a room type that is not linked stays **Waiting** (not acknowledged to Channex) until the room is linked; Channex emails a warning after 30 minutes.
 - Rates go **before GST**, as rupee strings (`"2949.00"`), never paise.
 - OYO / Treebo prices are only watched. The owner changes them in OYO OS / the Treebo partner app.
+- Changing a hotel's property id resets its room links and sends everything again; the hotel goes back to draft.
+- If an OTA changes the **room type or number of rooms** of a booking, Wayinn only applies the new dates; the front desk must fix the rooms by hand (the booking shows under "Bookings from the OTAs").
 
 ## 7. Not done yet
 

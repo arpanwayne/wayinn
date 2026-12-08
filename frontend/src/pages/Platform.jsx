@@ -78,10 +78,11 @@ function RateGuardAdmin() {
   );
 }
 
-// OTA rate sync: the hotel's channel manager link is filled in on its Rates → OTA sync screen (support login);
-// here we switch it live, or pause it.
+// OTA rate sync: only here can a hotel be linked to its channel manager property (never by the hotel itself).
+// Room mapping is done on the hotel's Rates → OTA sync screen (support login); then we switch it live, or pause it.
 function OtaSyncAdmin() {
   const [d, setD] = useState(null);
+  const [ids, setIds] = useState({});
   const [run, busy] = useAction();
   const load = () => api.get('/platform/ota-sync', P).then(setD).catch(() => {});
   useEffect(() => { load(); }, []);
@@ -99,7 +100,16 @@ function OtaSyncAdmin() {
             <tr key={h.id}>
               <td className="font-semibold">{h.name}</td>
               <td>{h.rate_guard ? 'On' : <span className="text-ink-400">Off</span>}</td>
-              <td className="font-mono text-xs">{h.property_id || <span className="font-sans text-ink-400">not linked</span>}</td>
+              <td>
+                <div className="flex items-center gap-1">
+                  <input className="input w-64 py-1 font-mono text-xs" placeholder="Channex property id" value={ids[h.id] ?? h.property_id ?? ''}
+                    onChange={(e) => setIds({ ...ids, [h.id]: e.target.value })} />
+                  {(ids[h.id] ?? h.property_id ?? '') !== (h.property_id ?? '') && (
+                    <button className="btn-secondary btn-sm" disabled={busy}
+                      onClick={() => run(async () => { await api.patch(`/platform/hotels/${h.id}/ota-sync`, { property_id: ids[h.id].trim() || null }, P); setIds({ ...ids, [h.id]: undefined }); load(); }, 'Property linked')}>Save</button>
+                  )}
+                </div>
+              </td>
               <td>{h.rooms_mapped}</td>
               <td>
                 <select className="input w-auto py-1 text-xs" disabled={busy || !h.rate_guard} value={h.status || 'draft'}

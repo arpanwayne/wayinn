@@ -1,6 +1,7 @@
 // OTA rate sync: the owner's screen (Rates → OTA sync). Owner only by default (rates.manage).
-// The channel manager link (property id, room mapping) is filled in by Wayne E Solutions, usually through
-// support login; the super admin switches the hotel live in Platform.
+// The channel manager property id is set only by the super admin (Platform → OTA sync): a hotel must never be able
+// to point Wayinn at another hotel's property. Room mapping is done here (usually by Wayne E Solutions through
+// support login); the super admin switches the hotel live.
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -57,7 +58,6 @@ r.get('/ota-sync', async (req, res) => {
 r.put('/ota-sync', async (req, res) => {
   const b = parse(z.object({
     enabled: z.boolean().optional(),
-    property_id: cmId.nullable().optional(),
     push_availability: z.boolean().optional(),
     import_bookings: z.boolean().optional(),
   }), req.body);
@@ -68,12 +68,9 @@ r.put('/ota-sync', async (req, res) => {
     throw badRequest('Room counts can only be sent when OTA bookings come into Wayinn too, otherwise a room sold on an OTA would be opened again.');
   }
   const row = await one(
-    `INSERT INTO ota_sync (hotel_id, enabled, property_id, push_availability, import_bookings, updated_at) VALUES ($1,$2,$3,$4,$5, now())
-     ON CONFLICT (hotel_id) DO UPDATE SET enabled = $2, property_id = $3, push_availability = $4, import_bookings = $5, updated_at = now() RETURNING *`,
-    [req.hotelId, next.enabled, next.property_id || null, next.push_availability, next.import_bookings]);
-  if ((cur.property_id || null) !== (row.property_id || null)) {
-    await many('DELETE FROM ota_sync_state WHERE hotel_id = $1 RETURNING date', [req.hotelId]); // a new property gets everything again
-  }
+    `INSERT INTO ota_sync (hotel_id, enabled, push_availability, import_bookings, updated_at) VALUES ($1,$2,$3,$4, now())
+     ON CONFLICT (hotel_id) DO UPDATE SET enabled = $2, push_availability = $3, import_bookings = $4, updated_at = now() RETURNING *`,
+    [req.hotelId, next.enabled, next.push_availability, next.import_bookings]);
   await audit(req, 'ota_sync.updated', 'hotel', req.hotelId, b);
   res.json(row);
 });
@@ -115,7 +112,7 @@ r.put('/ota-sync/channels', async (req, res) => {
 r.get('/ota-sync/catalog', actions, async (req, res) => {
   needAddon(req);
   const s = await loadSync(req.hotelId);
-  if (!s.property_id) throw badRequest('Save the channel manager property id first');
+  if (!s.property_id) throw badRequest('Wayne E Solutions has not linked the channel manager property yet');
   try {
     res.json(await channex.propertyCatalog(s.property_id));
   } catch (e) {

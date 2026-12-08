@@ -195,16 +195,32 @@ r.get('/platform/ota-sync', async (_req, res) => {
 
 r.patch('/platform/hotels/:id/ota-sync', async (req, res) => {
   const id = idParam(req.params.id);
-  const b = parse(z.object({ status: z.enum(['draft', 'live', 'paused']) }), req.body);
+  const b = parse(z.object({
+    status: z.enum(['draft', 'live', 'paused']).optional(),
+    property_id: z.string().trim().max(64).regex(/^[A-Za-z0-9-]*$/, 'Use the property id exactly as Channex shows it').nullable().optional(),
+  }), req.body);
   if (!(await one('SELECT id FROM hotels WHERE id = $1', [id]))) throw notFound();
+  const cur = (await one('SELECT * FROM ota_sync WHERE hotel_id = $1', [id])) || { status: 'draft', property_id: null };
+  const next = { status: b.status ?? cur.status, property_id: b.property_id === undefined ? cur.property_id : (b.property_id || null) };
+  if (next.property_id && next.property_id !== cur.property_id) {
+    const taken = await one(`SELECT h.name FROM ota_sync s JOIN hotels h ON h.id = s.hotel_id WHERE s.property_id = $1 AND s.hotel_id <> $2`, [next.property_id, id]);
+    if (taken) throw conflict(`This property id is already linked to ${taken.name}.`);
+  }
+  if (next.property_id !== cur.property_id && next.status === 'live') next.status = 'draft'; // a new link starts in draft
   if (b.status === 'live') {
-    const s = await one('SELECT property_id FROM ota_sync WHERE hotel_id = $1', [id]);
-    if (!s?.property_id) throw conflict('Link the channel manager property on the hotel\'s Rates → OTA sync screen first.');
+    if (!next.property_id) throw conflict('Enter the channel manager property id first.');
     const m = await one('SELECT count(*)::int AS n FROM ota_sync_rooms WHERE hotel_id = $1', [id]);
-    if (!m.n) throw conflict('Map at least one room type first.');
+    if (!m.n) throw conflict('Map at least one room type on the hotel\'s Rates → OTA sync screen first.');
+    next.status = 'live';
   }
   const row = await one(
-    `INSERT INTO ota_sync (hotel_id, status) VALUES ($1,$2) ON CONFLICT (hotel_id) DO UPDATE SET status = $2, updated_at = now() RETURNING *`, [id, b.status]);
+    `INSERT INTO ota_sync (hotel_id, status, property_id) VALUES ($1,$2,$3)
+     ON CONFLICT (hotel_id) DO UPDATE SET status = $2, property_id = $3, updated_at = now() RETURNING *`, [id, next.status, next.property_id]);
+  if ((cur.property_id || null) !== (row.property_id || null)) {
+    // A different property: forget what was sent and the room links (they belong to the old property).
+    await many('DELETE FROM ota_sync_state WHERE hotel_id = $1 RETURNING date', [id]);
+    if (cur.property_id) await many('DELETE FROM ota_sync_rooms WHERE hotel_id = $1 RETURNING room_type_id', [id]);
+  }
   await audit({ ...req, hotelId: id }, 'platform.ota_sync_status', 'hotel', id, { ...b, by: req.admin.email });
   res.json(row);
 });
