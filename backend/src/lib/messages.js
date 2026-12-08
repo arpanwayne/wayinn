@@ -64,6 +64,18 @@ export const TEMPLATES = {
     sample: ['Hotel Platinum Inn', '4', '10 Dec 2026', '20 Dec 2026'],
     text: 'Rate Guard, {{1}}: {{2}} new rate suggestions for {{3}} to {{4}}. Open Wayinn, Rates, Rate Guard to review them, or reply YES ALL to approve all.',
   },
+  ota_watch_low: {
+    audience: 'staff', subject: (p) => `Rate Guard: ${p.channel} below your minimum on ${fmt(p.date)}`,
+    params: (p) => [p.hotel, p.channel, p.rate, fmt(p.date), p.floor],
+    sample: ['Hotel Platinum Inn', 'OYO', 'Rs. 1,199', '12 Dec 2026', 'Rs. 1,499'],
+    text: 'Rate Guard, {{1}}: {{2}} is selling your hotel at {{3}} (before GST) for {{4}}, below your minimum of {{5}}. Please raise the price in the partner app.',
+  },
+  ota_booking_attention: {
+    audience: 'staff', subject: (p) => `OTA booking ${p.code} needs attention`,
+    params: (p) => [p.hotel, p.ota, p.code, p.problem],
+    sample: ['Hotel Platinum Inn', 'Booking.com', 'BDC-4412', 'no Deluxe room is free on 12 Dec 2026 (overbooked)'],
+    text: 'Wayinn alert for {{1}}: the {{2}} booking {{3}} needs attention. Details: {{4}}. Please open Wayinn, Bookings to fix it.',
+  },
   room_checkout_alert: {
     audience: 'staff', subject: (p) => `Room ${p.room} checked out`,
     params: (p) => [p.room, p.hotel, p.note || '-'],
