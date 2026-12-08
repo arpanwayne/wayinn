@@ -6,6 +6,7 @@ import { processOutbox } from './outbox.js';
 import { schedulerTick } from './rateguard/engine.js';
 import { googleTick } from './google/sync.js';
 import { otaSyncTick, otaBookingsTick } from './otasync/sync.js';
+import { manualTick } from './otasync/manual.js';
 import { ownerAlertsTick, ownerSummaryTick } from './owner.js';
 
 async function autoNightAudit() {
@@ -53,6 +54,9 @@ export function startJobs() {
     every(Number(process.env.OTA_SYNC_MIN || 5) * 60_000, () => otaSyncTick({ all: true }), 'ota sync (all)');
     every(Number(process.env.OTA_BOOKINGS_SEC || 60) * 1000, () => otaBookingsTick(), 'ota bookings');
   }
+  // OTA rates by hand (free, no channel manager): to-dos within a minute of a rate change, full check every 10 minutes.
+  every(60_000, () => manualTick(), 'ota manual (changes)');
+  every(10 * 60_000, () => manualTick({ all: true }), 'ota manual (all)');
   // Owner on WhatsApp: live alerts every 30 s, morning / day-end summaries checked every minute.
   if (process.env.OWNER_ALERT_JOBS !== 'false') {
     every(Number(process.env.OWNER_ALERTS_TICK_SEC || 30) * 1000, () => ownerAlertsTick(), 'owner alerts');

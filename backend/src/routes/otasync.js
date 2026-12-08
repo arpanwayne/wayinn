@@ -15,6 +15,7 @@ import { rateGuardAddon } from '../lib/rateguard/engine.js';
 import { loadSync, loadMapping, blockedReason, syncHotel, pollBookings } from '../lib/otasync/sync.js';
 import { KNOWN_CHANNELS, WATCH_ONLY, listChannels, saveChannels, recentPrices } from '../lib/otasync/channels.js';
 import * as channex from '../lib/otasync/channex.js';
+import { openTasks, markDone, refreshHotel, MANUAL_DAYS } from '../lib/otasync/manual.js';
 
 const r = Router();
 r.use('/ota-sync', requireStaff, requirePerm('rates.manage'));
@@ -38,6 +39,8 @@ r.get('/ota-sync', async (req, res) => {
     staging: channex.isStaging(),
     mapping: await loadMapping(req.hotelId),
     channels: saved.length ? saved : KNOWN_CHANNELS.filter((c) => ['makemytrip', 'goibibo', 'booking_com', 'agoda'].includes(c.channel)),
+    todo: await openTasks(req.hotelId),
+    manual_days: MANUAL_DAYS,
     channels_saved: saved.length > 0,
     known_channels: KNOWN_CHANNELS,
     watch_only: WATCH_ONLY,
@@ -100,12 +103,23 @@ r.put('/ota-sync/rooms', async (req, res) => {
 
 r.put('/ota-sync/channels', async (req, res) => {
   const b = parse(z.array(z.object({
-    channel: z.string().trim().min(2).max(40).regex(/^[a-z0-9_]+$/), name: z.string().trim().min(2).max(60), mode: z.enum(['auto', 'watch']),
+    channel: z.string().trim().min(2).max(40).regex(/^[a-z0-9_]+$/), name: z.string().trim().min(2).max(60), mode: z.enum(['auto', 'manual', 'watch']),
+    extranet_url: z.string().trim().max(300).url().refine((u) => u.startsWith('https://'), 'Use an https:// link').nullable().optional(),
   })).max(30), req.body);
   if (new Set(b.map((c) => c.channel)).size !== b.length) throw badRequest('Each site can be listed once');
   await tx((db) => saveChannels(db, req.hotelId, b));
   await audit(req, 'ota_sync.channels', 'hotel', req.hotelId, { channels: b.map((c) => `${c.channel}:${c.mode}`) });
+  if (b.some((c) => c.mode === 'manual') && rateGuardAddon(req.hotel)) await refreshHotel(req.hotel); // start the manual sites' baseline now
   res.json(await listChannels(req.hotelId));
+});
+
+// Rate updates done by hand on a site's extranet.
+r.post('/ota-sync/todo/done', async (req, res) => {
+  const b = parse(z.object({ ids: z.array(z.number().int()).max(500).optional(), channel: z.string().max(40).optional() })
+    .refine((x) => x.ids?.length || x.channel, 'Give the to-dos or the site'), req.body);
+  const n = await markDone(req.hotelId, { ids: b.ids || null, channel: b.channel || null, userId: req.user?.id || null });
+  await audit(req, 'ota_sync.todo_done', 'hotel', req.hotelId, { ids: b.ids, channel: b.channel, done: n });
+  res.json({ done: n, todo: await openTasks(req.hotelId) });
 });
 
 // The property's room types and rate plans at the channel manager, to fill in the mapping.
