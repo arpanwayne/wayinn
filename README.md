@@ -98,6 +98,16 @@ The WhatsApp templates `rate_alert` and `rate_alert_summary` are created by Wayi
 - Messages: Transaction (property data: room types + one `BAR` package) to `/property_data`, then `OTA_HotelRateAmountNotifRQ`, `OTA_HotelAvailNotifRQ` (stop-sell, min stay) and `OTA_HotelInvCountNotifRQ` (rooms left). Only changes are sent (`google_ari_state`); a rate change goes out within a minute, bookings within 10 minutes.
 - Per hotel the owner fills in Rates → Google Hotels (map location, PIN code, cancellation terms) and ticks *Show my hotel on Google*. The super admin moves it draft → testing (Google's pre-launch price checks) → live, or paused.
 
+## OTA rate sync (Rates → OTA sync)
+
+One rate in Wayinn goes to every OTA. Wayinn talks to one channel manager (Channex, white label, Wayne E Solutions' account); the channel manager talks to MakeMyTrip, Goibibo, Booking.com, Agoda, Expedia… through their official APIs. No OTA extranet is ever logged into by Wayinn.
+
+- **Out** (per linked room type and night, next 365 days): rate before GST, minimum stay on arrival and stop-sell → `POST /restrictions`; rooms left → `POST /availability`. Only changes are sent (`ota_sync_state`). A rate change (rate calendar or Rate Guard) goes out within a minute, everything else every `OTA_SYNC_MIN` minutes (default 5). Amounts go as rupee strings ("2949.00").
+- **In**: OTA bookings (new / modified / cancelled) are fetched every minute from `/booking_revisions/feed`, saved as Wayinn bookings (source makemytrip, booking_com… or channel_manager), then acknowledged. Prepaid OTA bookings get a deposit so the desk does not collect again. A booking is never dropped: if no room is free it is saved as **OVERBOOKED** and the owner gets a WhatsApp. A revision for a room type that is not linked stays in the feed ("waiting") until the room is linked.
+- **Watch only** sites: OYO and Treebo set the hotel's price in their own partner apps, so Wayinn never changes it there. Rate Guard watches their price on Google; when it is below the lowest room minimum (Rate Guard floor), the owner gets one WhatsApp per site and date (`ota_watch_low`).
+- Setup: on the hotel's Rates → OTA sync (support login is fine) enter the Channex property id, *Load rooms from channel manager*, link each room type to its room type + rate plan, tick *Send my rates to the OTAs*. The super admin then sets the hotel **live** in Platform → OTA sync. Needs the Rate Guard add-on.
+- Env: `CHANNEX_API_KEY` (without it nothing is sent), `CHANNEX_API_BASE` (default = Channex **staging**; set the production base for real hotels), `OTA_SYNC_MIN`, `OTA_BOOKINGS_SEC`, `OTA_SYNC_JOBS=false` (emergency off). New WhatsApp templates: `ota_watch_low`, `ota_booking_attention` (*Create missing templates*).
+
 ## Deploy (EC2, same pattern as our other products)
 
 ```bash

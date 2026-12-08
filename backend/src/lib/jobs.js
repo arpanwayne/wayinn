@@ -5,6 +5,7 @@ import { hotelToday } from './dates.js';
 import { processOutbox } from './outbox.js';
 import { schedulerTick } from './rateguard/engine.js';
 import { googleTick } from './google/sync.js';
+import { otaSyncTick, otaBookingsTick } from './otasync/sync.js';
 import { ownerAlertsTick, ownerSummaryTick } from './owner.js';
 
 async function autoNightAudit() {
@@ -46,6 +47,12 @@ export function startJobs() {
   // Google Hotels: hotels whose rates just changed every minute, everything (bookings, inventory) every 10 minutes.
   every(60_000, () => googleTick(), 'google sync (changes)');
   every(Number(process.env.GOOGLE_SYNC_MIN || 10) * 60_000, () => googleTick({ all: true }), 'google sync (all)');
+  // OTA rate sync (channel manager): changed rates every minute, everything every few minutes, OTA bookings every minute.
+  if (process.env.OTA_SYNC_JOBS !== 'false') {
+    every(60_000, () => otaSyncTick(), 'ota sync (changes)');
+    every(Number(process.env.OTA_SYNC_MIN || 5) * 60_000, () => otaSyncTick({ all: true }), 'ota sync (all)');
+    every(Number(process.env.OTA_BOOKINGS_SEC || 60) * 1000, () => otaBookingsTick(), 'ota bookings');
+  }
   // Owner on WhatsApp: live alerts every 30 s, morning / day-end summaries checked every minute.
   if (process.env.OWNER_ALERT_JOBS !== 'false') {
     every(Number(process.env.OWNER_ALERTS_TICK_SEC || 30) * 1000, () => ownerAlertsTick(), 'owner alerts');

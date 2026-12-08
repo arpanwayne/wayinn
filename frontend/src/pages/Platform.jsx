@@ -78,6 +78,46 @@ function RateGuardAdmin() {
   );
 }
 
+// OTA rate sync: the hotel's channel manager link is filled in on its Rates → OTA sync screen (support login);
+// here we switch it live, or pause it.
+function OtaSyncAdmin() {
+  const [d, setD] = useState(null);
+  const [run, busy] = useAction();
+  const load = () => api.get('/platform/ota-sync', P).then(setD).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!d) return <Loading />;
+  return (
+    <div className="space-y-4">
+      <div className="card grid gap-2 p-4 text-sm sm:grid-cols-2">
+        <div>Channel manager key (CHANNEX_API_KEY): <Badge status={d.api_key_set ? 'active' : 'cancelled'}>{d.api_key_set ? 'Set' : 'Not set'}</Badge></div>
+        <div><span className="text-ink-500">Server:</span> <code className="text-xs">{d.api_base}</code>{d.api_base.includes('staging') && <span className="ml-2 text-amber-600">test server</span>}</div>
+      </div>
+      <div className="card overflow-x-auto">
+        <table className="table">
+          <thead><tr><th>Hotel</th><th>Rate Guard add-on</th><th>Property</th><th>Rooms linked</th><th>Status</th><th>Last sent</th><th>OTA bookings to check</th></tr></thead>
+          <tbody>{d.hotels.map((h) => (
+            <tr key={h.id}>
+              <td className="font-semibold">{h.name}</td>
+              <td>{h.rate_guard ? 'On' : <span className="text-ink-400">Off</span>}</td>
+              <td className="font-mono text-xs">{h.property_id || <span className="font-sans text-ink-400">not linked</span>}</td>
+              <td>{h.rooms_mapped}</td>
+              <td>
+                <select className="input w-auto py-1 text-xs" disabled={busy || !h.rate_guard} value={h.status || 'draft'}
+                  onChange={(e) => run(async () => { await api.patch(`/platform/hotels/${h.id}/ota-sync`, { status: e.target.value }, P); load(); }, 'OTA sync status updated')}>
+                  {['draft', 'live', 'paused'].map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                {h.status === 'live' && !h.enabled && <div className="text-xs text-ink-500">hotel has not switched it on</div>}
+              </td>
+              <td className="text-xs">{h.last_sync_at ? fmtDateTime(h.last_sync_at) : '—'}{h.last_error && <div className="text-red-600">{h.last_error}</div>}</td>
+              <td>{h.imports_open ? <Badge status="failed">{h.imports_open}</Badge> : '—'}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function Platform() {
   const { loginWithToken } = useAuth();
   const [authed, setAuthed] = useState(!!store.get('wayinn.platform'));
@@ -124,8 +164,9 @@ export default function Platform() {
           <Stat label="At risk" value={stats.at_risk} tone={stats.at_risk ? 'bad' : 'default'} /><Stat label="Rooms" value={stats.rooms} />
           <Stat label="Guests in house" value={stats.guests_in_house} /><Stat label="MRR" value={rupees0(stats.mrr_paise)} tone="good" />
         </div>}
-        <Tabs tabs={[['hotels', 'Hotels'], ['whatsapp', 'WhatsApp'], ['plans', 'Plans'], ['rateguard', 'Rate Guard & Google']]} value={tab} onChange={setTab} />
+        <Tabs tabs={[['hotels', 'Hotels'], ['whatsapp', 'WhatsApp'], ['plans', 'Plans'], ['rateguard', 'Rate Guard & Google'], ['otasync', 'OTA sync']]} value={tab} onChange={setTab} />
         {tab === 'rateguard' && <RateGuardAdmin />}
+        {tab === 'otasync' && <OtaSyncAdmin />}
         {tab === 'whatsapp' && <SharedWhatsApp />}
         {tab === 'hotels' && (
           <div className="card overflow-x-auto">

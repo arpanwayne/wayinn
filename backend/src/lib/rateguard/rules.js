@@ -9,7 +9,7 @@ import { taxSettings } from '../money.js';
 const OTA_KEYS = [
   [/make\s*my\s*trip|^mmt$/i, 'makemytrip'], [/goibibo/i, 'goibibo'], [/booking\.com/i, 'booking_com'], [/agoda/i, 'agoda'],
   [/expedia/i, 'expedia'], [/hotels\.com/i, 'hotels_com'], [/trip\.com/i, 'trip_com'], [/yatra/i, 'yatra'], [/cleartrip/i, 'cleartrip'],
-  [/ease\s*my\s*trip/i, 'easemytrip'], [/\boyo\b/i, 'oyo'], [/airbnb/i, 'airbnb'], [/priceline/i, 'priceline'], [/trivago/i, 'trivago'],
+  [/ease\s*my\s*trip/i, 'easemytrip'], [/\boyo\b/i, 'oyo'], [/treebo/i, 'treebo'], [/airbnb/i, 'airbnb'], [/priceline/i, 'priceline'], [/trivago/i, 'trivago'],
 ];
 
 /** A stable key for an OTA name as Google shows it ("Booking.com" → booking_com). */

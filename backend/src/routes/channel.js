@@ -111,50 +111,64 @@ r.post('/channel/v1/bookings', async (req, res) => {
   if (nightsBetween(b.check_in_date, b.check_out_date) > 90) throw badRequest('Stays longer than 90 nights are not supported');
   const existing = await findBooking({ one }, req.hotelId, b.channel, b.external_ref);
   if (existing) return res.json(await channelBookingView(req.hotelId, existing.id, true));
-
-  const id = await tx(async (db) => {
-    await db.query('SELECT id FROM hotels WHERE id = $1 FOR UPDATE', [req.hotelId]); // one OTA booking at a time per hotel: no overselling
-    await checkRooms(db, req.hotelId, b.rooms, b.check_in_date, b.check_out_date);
-    const g = await upsertGuest(db, req.hotelId, b.guest);
-    const ref = await nextBookingRef(db, req.hotelId);
-    const bk = await db.one(
-      `INSERT INTO bookings (hotel_id, ref, guest_id, source, status, special_requests, external_ref, notes)
-       VALUES ($1,$2,$3,$4,'confirmed',$5,$6,$7) RETURNING *`,
-      [req.hotelId, ref, g.id, b.channel, b.special_requests || null, b.external_ref, `${b.channel} booking ${b.external_ref}`]);
-    let firstFolio = null;
-    for (const room of b.rooms) {
-      const rt = await db.one('SELECT * FROM room_types WHERE id = $1', [room.room_type_id]);
-      // The OTA's own price when it sends one (that is what the guest agreed to); otherwise the rate calendar.
-      let rate = room.nightly_rate_paise;
-      let nightly = null;
-      if (rate === undefined) {
-        const q = await quoteStay(db, req.hotelId, rt, b.check_in_date, b.check_out_date);
-        rate = q.avg_paise;
-        nightly = flatRates(q.nightly_rates) ? null : q.nightly_rates;
-      }
-      const extra = Math.max(0, room.adults - rt.base_occupancy) * rt.extra_person_rate_paise;
-      const s = await db.one(
-        `INSERT INTO stays (hotel_id, booking_id, guest_id, room_type_id, check_in_date, check_out_date, adults, children, nightly_rate_paise, extra_person_paise, status, nightly_rates)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'reserved',$11) RETURNING id`,
-        [req.hotelId, bk.id, g.id, rt.id, b.check_in_date, b.check_out_date, room.adults, room.children, rate, room.nightly_rate_paise !== undefined ? 0 : extra,
-          nightly ? JSON.stringify(nightly) : null]);
-      const f = await db.one(`INSERT INTO folios (hotel_id, kind, stay_id, booking_id, guest_id) VALUES ($1,'stay',$2,$3,$4) RETURNING id`, [req.hotelId, s.id, bk.id, g.id]);
-      firstFolio = firstFolio || f.id;
-    }
-    if (b.paid_to_ota_paise > 0) {
-      await db.query(
-        `INSERT INTO payments (hotel_id, folio_id, kind, method, amount_paise, reference, notes) VALUES ($1,$2,'deposit','online',$3,$4,$5)`,
-        [req.hotelId, firstFolio, b.paid_to_ota_paise, `${b.channel}:${b.external_ref}`, `Prepaid at ${b.channel}`]);
-    }
-    await audit({ hotelId: req.hotelId, ip: req.ip }, 'booking.created_by_channel', 'booking', bk.id,
-      { ref, channel: b.channel, external_ref: b.external_ref, rooms: b.rooms.length, paid_to_ota_paise: b.paid_to_ota_paise }, db);
-    return bk.id;
-  });
+  const { id } = await tx((db) => createChannelBooking(db, req.hotelId, b, { ip: req.ip }));
   const view = await channelBookingView(req.hotelId, id, false);
   await queueNotification(req.hotelId, b.guest, 'booking_confirmation',
     { ref: view.ref, hotel: req.hotel.name, check_in: b.check_in_date, check_out: b.check_out_date });
   res.status(201).json(view);
 });
+
+/**
+ * Create a confirmed OTA booking inside a transaction. `b` has the shape of bookingBody.
+ * allowOverbook: save it even when no room of that type is free (an OTA booking the guest already paid for must
+ * never be lost); the result then says overbooked = true so the hotel can be told.
+ * Returns { id, ref, overbooked }.
+ */
+export async function createChannelBooking(db, hotelId, b, { ip = null, allowOverbook = false } = {}) {
+  await db.query('SELECT id FROM hotels WHERE id = $1 FOR UPDATE', [hotelId]); // one OTA booking at a time per hotel: no overselling
+  let overbooked = false;
+  try {
+    await checkRooms(db, hotelId, b.rooms, b.check_in_date, b.check_out_date);
+  } catch (e) {
+    if (!allowOverbook || e.status !== 409) throw e;
+    overbooked = true;
+  }
+  const g = await upsertGuest(db, hotelId, b.guest);
+  const ref = await nextBookingRef(db, hotelId);
+  const note = `${b.channel} booking ${b.external_ref}${overbooked ? ' — OVERBOOKED: no room of this type was free' : ''}`;
+  const bk = await db.one(
+    `INSERT INTO bookings (hotel_id, ref, guest_id, source, status, special_requests, external_ref, notes)
+     VALUES ($1,$2,$3,$4,'confirmed',$5,$6,$7) RETURNING *`,
+    [hotelId, ref, g.id, b.channel, b.special_requests || null, b.external_ref, note]);
+  let firstFolio = null;
+  for (const room of b.rooms) {
+    const rt = await db.one('SELECT * FROM room_types WHERE id = $1', [room.room_type_id]);
+    // The OTA's own price when it sends one (that is what the guest agreed to); otherwise the rate calendar.
+    let rate = room.nightly_rate_paise;
+    let nightly = room.nightly_rates && !flatRates(room.nightly_rates) ? room.nightly_rates : null;
+    if (rate === undefined) {
+      const q = await quoteStay(db, hotelId, rt, b.check_in_date, b.check_out_date);
+      rate = q.avg_paise;
+      nightly = flatRates(q.nightly_rates) ? null : q.nightly_rates;
+    }
+    const extra = Math.max(0, room.adults - rt.base_occupancy) * rt.extra_person_rate_paise;
+    const s = await db.one(
+      `INSERT INTO stays (hotel_id, booking_id, guest_id, room_type_id, check_in_date, check_out_date, adults, children, nightly_rate_paise, extra_person_paise, status, nightly_rates)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'reserved',$11) RETURNING id`,
+      [hotelId, bk.id, g.id, rt.id, b.check_in_date, b.check_out_date, room.adults, room.children, rate, room.nightly_rate_paise !== undefined ? 0 : extra,
+        nightly ? JSON.stringify(nightly) : null]);
+    const f = await db.one(`INSERT INTO folios (hotel_id, kind, stay_id, booking_id, guest_id) VALUES ($1,'stay',$2,$3,$4) RETURNING id`, [hotelId, s.id, bk.id, g.id]);
+    firstFolio = firstFolio || f.id;
+  }
+  if (b.paid_to_ota_paise > 0) {
+    await db.query(
+      `INSERT INTO payments (hotel_id, folio_id, kind, method, amount_paise, reference, notes) VALUES ($1,$2,'deposit','online',$3,$4,$5)`,
+      [hotelId, firstFolio, b.paid_to_ota_paise, `${b.channel}:${b.external_ref}`, `Prepaid at ${b.channel}`]);
+  }
+  await audit({ hotelId, ip }, 'booking.created_by_channel', 'booking', bk.id,
+    { ref, channel: b.channel, external_ref: b.external_ref, rooms: b.rooms.length, paid_to_ota_paise: b.paid_to_ota_paise, overbooked }, db);
+  return { id: bk.id, ref, overbooked };
+}
 
 /** Date change from the OTA. Only before check-in; the rooms keep their room types. */
 r.patch('/channel/v1/bookings/:channel/:externalRef', async (req, res) => {
@@ -165,32 +179,37 @@ r.patch('/channel/v1/bookings/:channel/:externalRef', async (req, res) => {
     await db.query('SELECT id FROM hotels WHERE id = $1 FOR UPDATE', [req.hotelId]);
     const bk = await findBooking(db, req.hotelId, channel, req.params.externalRef);
     if (!bk) throw notFound('Booking not found');
-    if (bk.status === 'cancelled') throw conflict('Booking is cancelled');
-    const stays = await db.many(`SELECT * FROM stays WHERE booking_id = $1 AND status <> 'cancelled'`, [bk.id]);
-    if (stays.some((s) => s.status !== 'reserved')) throw conflict('The guest has already checked in; ask the hotel to change it');
-    // Check room-type availability with this booking's own rooms left out.
-    const need = {};
-    for (const s of stays) need[s.room_type_id] = (need[s.room_type_id] || 0) + 1;
-    for (const [typeId, n] of Object.entries(need)) {
-      const types = await availability(db, req.hotelId, b.check_in_date, b.check_out_date);
-      const t = types.find((x) => String(x.id) === typeId);
-      const own = stays.filter((s) => String(s.room_type_id) === typeId && s.check_in_date < b.check_out_date && s.check_out_date > b.check_in_date).length;
-      if (!t || t.available + own < n) throw conflict(`Not enough ${t?.name || 'rooms'} free for the new dates`);
-    }
-    try {
-      await db.query(`UPDATE stays SET check_in_date = $2, check_out_date = $3 WHERE booking_id = $1 AND status = 'reserved'`,
-        [bk.id, b.check_in_date, b.check_out_date]);
-    } catch (e) {
-      if (e.code === '23P01') throw conflict('An assigned room is already booked on the new dates; ask the hotel to move the room');
-      throw e;
-    }
-    if (b.special_requests !== undefined) await db.query('UPDATE bookings SET special_requests = $2 WHERE id = $1', [bk.id, b.special_requests]);
-    await audit({ hotelId: req.hotelId, ip: req.ip }, 'booking.modified_by_channel', 'booking', bk.id,
-      { channel, external_ref: req.params.externalRef, check_in: b.check_in_date, check_out: b.check_out_date }, db);
+    await modifyChannelBooking(db, req.hotelId, bk, b, { ip: req.ip });
     return bk.id;
   });
   res.json(await channelBookingView(req.hotelId, id, false));
 });
+
+/** New dates for an OTA booking (inside a transaction that holds the hotel lock). Throws 409 when it can't be done. */
+export async function modifyChannelBooking(db, hotelId, bk, b, { ip = null } = {}) {
+  if (bk.status === 'cancelled') throw conflict('Booking is cancelled');
+  const stays = await db.many(`SELECT * FROM stays WHERE booking_id = $1 AND status <> 'cancelled'`, [bk.id]);
+  if (stays.some((s) => s.status !== 'reserved')) throw conflict('The guest has already checked in; ask the hotel to change it');
+  // Check room-type availability with this booking's own rooms left out.
+  const need = {};
+  for (const s of stays) need[s.room_type_id] = (need[s.room_type_id] || 0) + 1;
+  for (const [typeId, n] of Object.entries(need)) {
+    const types = await availability(db, hotelId, b.check_in_date, b.check_out_date);
+    const t = types.find((x) => String(x.id) === typeId);
+    const own = stays.filter((s) => String(s.room_type_id) === typeId && s.check_in_date < b.check_out_date && s.check_out_date > b.check_in_date).length;
+    if (!t || t.available + own < n) throw conflict(`Not enough ${t?.name || 'rooms'} free for the new dates`);
+  }
+  try {
+    await db.query(`UPDATE stays SET check_in_date = $2, check_out_date = $3 WHERE booking_id = $1 AND status = 'reserved'`,
+      [bk.id, b.check_in_date, b.check_out_date]);
+  } catch (e) {
+    if (e.code === '23P01') throw conflict('An assigned room is already booked on the new dates; ask the hotel to move the room');
+    throw e;
+  }
+  if (b.special_requests !== undefined) await db.query('UPDATE bookings SET special_requests = $2 WHERE id = $1', [bk.id, b.special_requests]);
+  await audit({ hotelId, ip }, 'booking.modified_by_channel', 'booking', bk.id,
+    { channel: bk.source, external_ref: bk.external_ref, check_in: b.check_in_date, check_out: b.check_out_date }, db);
+}
 
 r.post('/channel/v1/bookings/:channel/:externalRef/cancel', async (req, res) => {
   const channel = parse(z.enum(OTA_SOURCES), req.params.channel);
@@ -198,17 +217,22 @@ r.post('/channel/v1/bookings/:channel/:externalRef/cancel', async (req, res) => 
   const id = await tx(async (db) => {
     const bk = await findBooking(db, req.hotelId, channel, req.params.externalRef);
     if (!bk) throw notFound('Booking not found');
-    if (bk.status === 'cancelled') return bk.id;
-    const live = await db.one(`SELECT count(*)::int AS n FROM stays WHERE booking_id = $1 AND status IN ('checked_in','checked_out')`, [bk.id]);
-    if (live.n) throw conflict('The guest has already checked in; the hotel must handle this');
-    const cancelled = await db.many(`UPDATE stays SET status = 'cancelled' WHERE booking_id = $1 AND status IN ('tentative','reserved') RETURNING id`, [bk.id]);
-    for (const s of cancelled) await voidUndeliveredCharges(db, s.id, null, 'Cancelled on the OTA');
-    await db.query(`UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancel_reason = $2 WHERE id = $1`, [bk.id, b.reason]);
-    await audit({ hotelId: req.hotelId, ip: req.ip }, 'booking.cancelled_by_channel', 'booking', bk.id, { channel, external_ref: req.params.externalRef, reason: b.reason }, db);
+    await cancelChannelBooking(db, req.hotelId, bk, b.reason, { ip: req.ip });
     return bk.id;
   });
   res.json(await channelBookingView(req.hotelId, id, false));
 });
+
+/** Cancel an OTA booking (inside a transaction). Already cancelled = nothing to do. 409 after check-in. */
+export async function cancelChannelBooking(db, hotelId, bk, reason, { ip = null } = {}) {
+  if (bk.status === 'cancelled') return;
+  const live = await db.one(`SELECT count(*)::int AS n FROM stays WHERE booking_id = $1 AND status IN ('checked_in','checked_out')`, [bk.id]);
+  if (live.n) throw conflict('The guest has already checked in; the hotel must handle this');
+  const cancelled = await db.many(`UPDATE stays SET status = 'cancelled' WHERE booking_id = $1 AND status IN ('tentative','reserved') RETURNING id`, [bk.id]);
+  for (const s of cancelled) await voidUndeliveredCharges(db, s.id, null, 'Cancelled on the OTA');
+  await db.query(`UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancel_reason = $2 WHERE id = $1`, [bk.id, reason]);
+  await audit({ hotelId, ip }, 'booking.cancelled_by_channel', 'booking', bk.id, { channel: bk.source, external_ref: bk.external_ref, reason }, db);
+}
 
 r.get('/channel/v1/bookings/:channel/:externalRef', async (req, res) => {
   const channel = parse(z.enum(OTA_SOURCES), req.params.channel);

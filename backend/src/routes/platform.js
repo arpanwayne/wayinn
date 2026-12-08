@@ -180,6 +180,35 @@ r.patch('/platform/hotels/:id/google', async (req, res) => {
   res.json(row);
 });
 
+// OTA rate sync (channel manager). The hotel's link is filled in on its Rates → OTA sync screen; we switch it live.
+r.get('/platform/ota-sync', async (_req, res) => {
+  res.json({
+    api_key_set: !!process.env.CHANNEX_API_KEY,
+    api_base: (process.env.CHANNEX_API_BASE || 'https://staging.channex.io/api/v1'),
+    hotels: await many(
+      `SELECT h.id, h.name, (h.settings->'addons'->>'rate_guard')::boolean AS rate_guard, s.enabled, s.status, s.property_id, s.last_sync_at, s.last_error,
+              (SELECT count(*)::int FROM ota_sync_rooms m WHERE m.hotel_id = h.id) AS rooms_mapped,
+              (SELECT count(*)::int FROM ota_booking_imports i WHERE i.hotel_id = h.id AND i.status <> 'imported') AS imports_open
+         FROM hotels h LEFT JOIN ota_sync s ON s.hotel_id = h.id ORDER BY h.name`),
+  });
+});
+
+r.patch('/platform/hotels/:id/ota-sync', async (req, res) => {
+  const id = idParam(req.params.id);
+  const b = parse(z.object({ status: z.enum(['draft', 'live', 'paused']) }), req.body);
+  if (!(await one('SELECT id FROM hotels WHERE id = $1', [id]))) throw notFound();
+  if (b.status === 'live') {
+    const s = await one('SELECT property_id FROM ota_sync WHERE hotel_id = $1', [id]);
+    if (!s?.property_id) throw conflict('Link the channel manager property on the hotel\'s Rates → OTA sync screen first.');
+    const m = await one('SELECT count(*)::int AS n FROM ota_sync_rooms WHERE hotel_id = $1', [id]);
+    if (!m.n) throw conflict('Map at least one room type first.');
+  }
+  const row = await one(
+    `INSERT INTO ota_sync (hotel_id, status) VALUES ($1,$2) ON CONFLICT (hotel_id) DO UPDATE SET status = $2, updated_at = now() RETURNING *`, [id, b.status]);
+  await audit({ ...req, hotelId: id }, 'platform.ota_sync_status', 'hotel', id, { ...b, by: req.admin.email });
+  res.json(row);
+});
+
 // Permanently remove a hotel and ALL its data. Only for hotels already marked cancelled, and the
 // hotel's link name (slug) must be typed to confirm. Download the export first if the data is needed.
 r.delete('/platform/hotels/:id', async (req, res) => {

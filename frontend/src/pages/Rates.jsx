@@ -6,6 +6,7 @@ import { api, request } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { rupees0, toPaise, addDays, fmtDate, fmtDateLong, fmtDateTime, ago, label } from '../lib/format.js';
 import { PageHeader, Loading, Modal, Field, Tabs, Badge, Empty, Stat, ErrorBox, useAction, useToast } from '../components/ui.jsx';
+import OtaSync from './OtaSync.jsx';
 
 const WEEKDAYS = [['Sun', 0], ['Mon', 1], ['Tue', 2], ['Wed', 3], ['Thu', 4], ['Fri', 5], ['Sat', 6]];
 const inr = (p) => (p === null || p === undefined ? '—' : `₹${Math.round(Number(p) / 100).toLocaleString('en-IN')}`);
@@ -17,14 +18,15 @@ export default function Rates() {
   const { can } = useAuth();
   const manage = can('rates.manage');
   const [params, setParams] = useSearchParams();
-  const tabs = [['calendar', 'Rate calendar'], ...(manage ? [['guard', 'Rate Guard'], ['google', 'Google Hotels'], ['history', 'History & report']] : [])];
+  const tabs = [['calendar', 'Rate calendar'], ...(manage ? [['guard', 'Rate Guard'], ['ota', 'OTA sync'], ['google', 'Google Hotels'], ['history', 'History & report']] : [])];
   const tab = tabs.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'calendar';
   return (
     <div>
-      <PageHeader title="Rates" subtitle="Date-wise room rates. The booking page, front desk, channel manager and Google all use these." />
+      <PageHeader title="Rates" subtitle="Date-wise room rates. The booking page, front desk, every connected OTA and Google all use these." />
       <Tabs tabs={tabs} value={tab} onChange={(k) => setParams({ tab: k })} />
       {tab === 'calendar' && <RateCalendar manage={manage} />}
       {tab === 'guard' && <RateGuard />}
+      {tab === 'ota' && <OtaSync />}
       {tab === 'google' && <GoogleHotels />}
       {tab === 'history' && <History />}
     </div>

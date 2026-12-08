@@ -17,6 +17,7 @@ import { otaKey, offerPretax, matchOffers, suggestRate, withinAutoLimit, newCode
 import { ratesOn, setCalendar } from '../rates.js';
 import { queueToPhones } from '../notify.js';
 import { normalizePhone } from '../messages.js';
+import { checkWatched } from '../otasync/channels.js';
 
 /** The add-on is switched on per hotel by Wayne E Solutions (super admin), because price data costs money. */
 export const rateGuardAddon = (hotel) => hotel?.settings?.addons?.rate_guard === true;
@@ -81,13 +82,17 @@ export async function runCheck(hotel, cfg, stayDate, { trigger = 'schedule', fet
     await one(`UPDATE rate_fetch_runs SET status = 'failed', error = $2, finished_at = now() WHERE id = $1 RETURNING id`, [run.id, String(e.message).slice(0, 500)]);
     return { run_id: run.id, offers: 0, suggestions: [], error: e.message, retry: !(e instanceof RateDataError) || e.retry };
   }
-  return { run_id: run.id, offers: offers.length, suggestions: await evaluateDate(hotel, cfg, stayDate) };
+  const suggestions = await evaluateDate(hotel, cfg, stayDate);
+  const watch = await checkWatched(hotel, cfg, stayDate).catch((e) => { console.error('watch check failed:', e.message); return []; });
+  return { run_id: run.id, offers: offers.length, suggestions, watch_alerts: watch };
 }
 
 /** An OTA price typed in by the owner / front desk (manual provider, or to correct the data). */
 export async function addManualOffer(hotel, cfg, o) {
   await saveOffers(hotel, null, o.stay_date, 'manual', [{ ...o, official: false }]);
-  return evaluateDate(hotel, cfg, o.stay_date);
+  const out = await evaluateDate(hotel, cfg, o.stay_date);
+  await checkWatched(hotel, cfg, o.stay_date).catch((e) => console.error('watch check failed:', e.message));
+  return out;
 }
 
 /** Latest price per site and room for a date, seen within `hours`. */
