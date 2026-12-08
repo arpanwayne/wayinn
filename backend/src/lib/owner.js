@@ -8,6 +8,7 @@
 // page, the channel manager and WhatsApp), so nothing is missed and a rolled-back action never alerts.
 // owner_alert_log makes sure each event / summary is sent once, even with several API processes.
 import { one, many, query } from '../db.js';
+import { tasksText } from './otasync/manual.js';
 import { normalizePhone } from './messages.js';
 import { queueToPhones } from './notify.js';
 import { hotelToday, nightsBetween, stayNights } from './dates.js';
@@ -401,6 +402,7 @@ const ALIASES = {
   STATUS: 'STATUS', SUMMARY: 'STATUS', REPORT: 'STATUS', ROOMS: 'ROOMS', ROOM: 'ROOMS', HK: 'HK', HOUSEKEEPING: 'HK', CLEANING: 'HK',
   MAINT: 'MAINT', MAINTENANCE: 'MAINT', KITCHEN: 'KITCHEN', FOOD: 'KITCHEN', ORDERS: 'KITCHEN', RESTAURANT: 'KITCHEN',
   TODAY: 'TODAY', ARRIVALS: 'TODAY', DEPARTURES: 'TODAY', CASH: 'CASH', COLLECTION: 'CASH', PAYMENTS: 'CASH', HELP: 'HELP', MENU: 'HELP', COMMANDS: 'HELP',
+  OTA: 'OTA', OTAS: 'OTA', RATES: 'OTA',
 };
 /** "status", "Rooms?", " HK " → the command, or null for any other text. */
 export function parseOwnerCommand(text) {
@@ -409,7 +411,7 @@ export function parseOwnerCommand(text) {
   return ALIASES[t.split(/\s+/)[0].toUpperCase().replace(/[^A-Z]/g, '')] || null;
 }
 
-const HELP = 'Send one word:\n*STATUS* full live summary\n*ROOMS* occupied, ready, to clean, out of order\n*HK* pending cleaning and who has it\n*MAINT* open maintenance (urgent first)\n*KITCHEN* today\'s orders\n*TODAY* arrivals and departures\n*CASH* today\'s collection and unpaid bills';
+const HELP = 'Send one word:\n*STATUS* full live summary\n*ROOMS* occupied, ready, to clean, out of order\n*HK* pending cleaning and who has it\n*MAINT* open maintenance (urgent first)\n*KITCHEN* today\'s orders\n*TODAY* arrivals and departures\n*CASH* today\'s collection and unpaid bills\n*OTA* OTA rate updates to make by hand';
 const PRIO = `CASE %s WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END`;
 const list = (rows, empty, max = 25) => (rows.length ? rows.slice(0, max).join('\n') + (rows.length > max ? `\n… and ${rows.length - max} more` : '') : empty);
 
@@ -420,6 +422,8 @@ export async function ownerCommandText(hotel, cmd, now = new Date()) {
   const h = hotel.id;
 
   if (cmd === 'HELP') return `${head}\n${HELP}`;
+
+  if (cmd === 'OTA') return `${head}\n${await tasksText(hotel)}`;
 
   if (cmd === 'STATUS') {
     const req = reportReq(hotel);

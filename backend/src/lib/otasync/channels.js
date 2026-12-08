@@ -1,29 +1,32 @@
 // The sites a hotel sells on, and how each one gets its price:
-//   auto  → Wayinn sends the rate through the channel manager (MakeMyTrip, Goibibo, Booking.com, Agoda…)
+//   auto   → Wayinn sends the rate through the channel manager (MakeMyTrip, Goibibo, Booking.com, Agoda…)
+//   manual → no channel manager: Wayinn lists each rate change to type into the site's extranet (lib/otasync/manual.js)
 //   watch → the brand sets the price in its own partner app (OYO, Treebo). Wayinn cannot change it there;
 //           Rate Guard watches the price on Google and WhatsApps the owner when it drops below the room's minimum.
 import { one, many } from '../../db.js';
 import { addDays } from '../dates.js';
 import { queueToPhones } from '../notify.js';
 
+// mode = the suggested mode with no channel manager yet: "manual" (Wayinn lists the rate to type in the extranet).
+const MMT_EXTRANET = 'https://in.goibibo.com/accounts/login/?next=/extranet/'; // InGo-MMT: MakeMyTrip + Goibibo
 export const KNOWN_CHANNELS = [
-  { channel: 'makemytrip', name: 'MakeMyTrip', mode: 'auto' },
-  { channel: 'goibibo', name: 'Goibibo', mode: 'auto' },
-  { channel: 'booking_com', name: 'Booking.com', mode: 'auto' },
-  { channel: 'agoda', name: 'Agoda', mode: 'auto' },
-  { channel: 'expedia', name: 'Expedia', mode: 'auto' },
-  { channel: 'airbnb', name: 'Airbnb', mode: 'auto' },
-  { channel: 'cleartrip', name: 'Cleartrip', mode: 'auto' },
-  { channel: 'yatra', name: 'Yatra', mode: 'auto' },
-  { channel: 'easemytrip', name: 'EaseMyTrip', mode: 'auto' },
-  { channel: 'oyo', name: 'OYO', mode: 'watch' },
-  { channel: 'treebo', name: 'Treebo', mode: 'watch' },
+  { channel: 'makemytrip', name: 'MakeMyTrip', mode: 'manual', extranet_url: MMT_EXTRANET },
+  { channel: 'goibibo', name: 'Goibibo', mode: 'manual', extranet_url: MMT_EXTRANET },
+  { channel: 'booking_com', name: 'Booking.com', mode: 'manual', extranet_url: 'https://admin.booking.com' },
+  { channel: 'agoda', name: 'Agoda', mode: 'manual', extranet_url: 'https://ycs.agoda.com' },
+  { channel: 'expedia', name: 'Expedia', mode: 'manual', extranet_url: 'https://apps.expediapartnercentral.com' },
+  { channel: 'airbnb', name: 'Airbnb', mode: 'manual', extranet_url: 'https://www.airbnb.com/hosting' },
+  { channel: 'cleartrip', name: 'Cleartrip', mode: 'manual', extranet_url: null },
+  { channel: 'yatra', name: 'Yatra', mode: 'manual', extranet_url: null },
+  { channel: 'easemytrip', name: 'EaseMyTrip', mode: 'manual', extranet_url: null },
+  { channel: 'oyo', name: 'OYO', mode: 'watch', extranet_url: null },
+  { channel: 'treebo', name: 'Treebo', mode: 'watch', extranet_url: null },
 ];
 /** Brands that always set the hotel's price themselves: they can only be watched. */
 export const WATCH_ONLY = ['oyo', 'treebo'];
 
 export async function listChannels(hotelId) {
-  return many(`SELECT channel, name, mode, updated_at FROM ota_channels WHERE hotel_id = $1 ORDER BY mode, name`, [hotelId]);
+  return many(`SELECT channel, name, mode, extranet_url, updated_at FROM ota_channels WHERE hotel_id = $1 ORDER BY mode, name`, [hotelId]);
 }
 
 /** Replace the hotel's channel list. OYO and Treebo are always "watch". */
@@ -31,7 +34,8 @@ export async function saveChannels(db, hotelId, list) {
   await db.query('DELETE FROM ota_channels WHERE hotel_id = $1', [hotelId]);
   for (const c of list) {
     const mode = WATCH_ONLY.includes(c.channel) ? 'watch' : c.mode;
-    await db.query(`INSERT INTO ota_channels (hotel_id, channel, name, mode) VALUES ($1,$2,$3,$4)`, [hotelId, c.channel, c.name, mode]);
+    await db.query(`INSERT INTO ota_channels (hotel_id, channel, name, mode, extranet_url) VALUES ($1,$2,$3,$4,$5)`,
+      [hotelId, c.channel, c.name, mode, c.extranet_url || null]);
   }
 }
 

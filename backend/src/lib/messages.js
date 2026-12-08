@@ -70,6 +70,12 @@ export const TEMPLATES = {
     sample: ['Hotel Platinum Inn', 'OYO', 'Rs. 1,199', '12 Dec 2026', 'Rs. 1,499'],
     text: 'Rate Guard, {{1}}: {{2}} is selling your hotel at {{3}} (before GST) for {{4}}, below your minimum of {{5}}. Please raise the price in the partner app.',
   },
+  ota_update_todo: {
+    audience: 'staff', subject: (p) => `${p.count} OTA rate updates to do`,
+    params: (p) => [p.hotel, String(p.count), p.sites],
+    sample: ['Hotel Platinum Inn', '3', 'MakeMyTrip, Booking.com'],
+    text: 'Wayinn, {{1}}: there are {{2}} OTA rate updates to make on {{3}}. Reply OTA to see each rate, or open Wayinn, Rates, OTA sync.',
+  },
   ota_booking_attention: {
     audience: 'staff', subject: (p) => `OTA booking ${p.code} needs attention`,
     params: (p) => [p.hotel, p.ota, p.code, p.problem],
