@@ -319,8 +319,9 @@ function Suggestions({ onChange }) {
 function PriceTable({ today }) {
   const [days, setDays] = useState(14);
   const [roomId, setRoomId] = useState(null);
-  const { data } = useApi(`/rate-guard/dashboard?from=${today}&days=${days}`, { interval: 120000 });
+  const { data, error } = useApi(`/rate-guard/dashboard?from=${today}&days=${days}`, { interval: 120000 });
   useEffect(() => { if (data && !roomId) setRoomId(data.room_types.find((r) => r.mapping?.enabled)?.id || data.room_types[0]?.id); }, [data, roomId]);
+  if (error && !data) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
   const rt = data.room_types.find((r) => r.id === roomId) || data.room_types[0];
   if (!rt) return null;
@@ -470,7 +471,12 @@ function GuardSetup({ data, onSaved }) {
     onSaved();
   }, 'Room types saved');
   const search = () => run(async () => setFound(await api.get(`/rate-guard/property-search?q=${encodeURIComponent(q)}`)));
-  const link = (p) => run(async () => { await api.put('/rate-guard/property', { token: p.token, name: p.name, address: p.address }); setFound(null); onSaved(); }, `Linked to ${p.name}`);
+  const link = (p) => {
+    if (cfg.property_token && cfg.property_token !== p.token
+      && !window.confirm(`Your hotel is linked to ${cfg.property_name}${cfg.property_address ? ` (${cfg.property_address})` : ''}.\n\nChange it to ${p.name}${p.address ? ` (${p.address})` : ''}?`)) return;
+    if (p.in_city === false && !window.confirm(`${p.name} does not look like it is in ${data.hotel_city}. Prices would come from the wrong hotel. Link it anyway?`)) return;
+    run(async () => { await api.put('/rate-guard/property', { token: p.token, name: p.name, address: p.address }); setFound(null); onSaved(); }, `Linked to ${p.name}`);
+  };
   return (
     <div className="space-y-4">
       <div className="card space-y-3 p-4">
@@ -482,7 +488,7 @@ function GuardSetup({ data, onSaved }) {
             </select>
           </Field>
           {f.provider !== 'manual' && (
-            <Field label="Search your hotel" className="sm:col-span-2" hint={cfg.property_name ? `Linked: ${cfg.property_name}${cfg.property_address ? `, ${cfg.property_address}` : ''}` : 'Type the name as it appears on Google, with the city'}>
+            <Field label="Search your hotel" className="sm:col-span-2" hint={cfg.property_name ? `Linked: ${cfg.property_name}${cfg.property_address ? `, ${cfg.property_address}` : ''}${data.hotel_city ? ` · searches add "${data.hotel_city}"` : ''}` : data.hotel_city ? `Type the hotel name; we add "${data.hotel_city}" to the search` : 'Type the name as it appears on Google, with the city'}>
               <div className="flex gap-2">
                 <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Hotel name, Ludhiana" />
                 <button className="btn-secondary" disabled={busy || q.trim().length < 3 || f.provider !== cfg.provider} onClick={search}>Search</button>
@@ -495,8 +501,10 @@ function GuardSetup({ data, onSaved }) {
           <div className="divide-y divide-ink-100 rounded-lg border border-ink-100">
             {found.map((p) => (
               <div key={p.token} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                <div><div className="font-semibold">{p.name}</div><div className="text-xs text-ink-500">{[p.address, p.rating && `★ ${p.rating}`].filter(Boolean).join(' · ')}</div></div>
-                <button className="btn-primary btn-sm" disabled={busy} onClick={() => link(p)}>This is my hotel</button>
+                <div><div className="font-semibold">{p.name}{p.token === cfg.property_token && <span className="ml-2 text-xs font-normal text-brand-700">Linked now</span>}</div>
+                  <div className="text-xs text-ink-500">{[p.address, p.rating && `★ ${p.rating}`].filter(Boolean).join(' · ')}</div>
+                  {p.in_city === false && <div className="text-xs font-semibold text-amber-600">Not in {data.hotel_city}: probably a different hotel</div>}</div>
+                <button className={p.in_city === false ? 'btn-secondary btn-sm' : 'btn-primary btn-sm'} disabled={busy || p.token === cfg.property_token} onClick={() => link(p)}>This is my hotel</button>
               </div>
             ))}
           </div>

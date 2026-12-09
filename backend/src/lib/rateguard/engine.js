@@ -74,7 +74,7 @@ export async function runCheck(hotel, cfg, stayDate, { trigger = 'schedule', fet
   try {
     const roomTypes = await many('SELECT id, name, base_rate_paise FROM room_types WHERE hotel_id = $1 AND active', [hotel.id]);
     ({ offers } = await provider.fetchOffers({
-      token: cfg.property_token, name: cfg.property_name, checkIn: stayDate, checkOut: addDays(stayDate, 1), adults: cfg.adults, ctx: { roomTypes },
+      token: cfg.property_token, name: cfg.property_name, city: hotel.city, checkIn: stayDate, checkOut: addDays(stayDate, 1), adults: cfg.adults, ctx: { roomTypes },
     }, fetchImpl));
     await saveOffers(hotel, run.id, stayDate, provider.name, offers);
     await one(`UPDATE rate_fetch_runs SET status = 'ok', offers = $2, finished_at = now() WHERE id = $1 RETURNING id`, [run.id, offers.length]);
