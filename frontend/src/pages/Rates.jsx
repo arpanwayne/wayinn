@@ -225,7 +225,8 @@ function RateGuard() {
         <Stat label="Status" value={cfg.enabled ? 'On' : 'Off'} sub={cfg.mode === 'auto' ? `Auto-pilot, up to ±${cfg.auto_max_change_pct}% a day` : 'You approve each change'} />
         <Stat label="Waiting for you" value={data.pending} tone={data.pending ? 'warn' : 'default'} sub="Rate suggestions" />
         <Stat label="Rates changed" value={data.applied_30d} sub="Last 30 days" />
-        <Stat label="Last price check" value={data.runs[0] ? ago(data.runs[0].started_at) : '—'} sub={data.runs[0]?.status === 'failed' ? `Failed: ${data.runs[0].error}` : cfg.property_name || 'Not linked yet'} tone={data.runs[0]?.status === 'failed' ? 'bad' : 'default'} />
+        <Stat label="Last price check" value={data.runs[0] ? ago(data.runs[0].started_at) : '—'} sub={data.runs[0]?.status === 'failed' ? `Failed: ${data.runs[0].error}` : data.runs[0]?.status === 'ok' && !Number(data.runs[0].offers) ? 'No OTA prices on Google for that date' : cfg.property_name || 'Not linked yet'}
+          tone={data.runs[0]?.status === 'failed' ? 'bad' : data.runs[0]?.status === 'ok' && !Number(data.runs[0].offers) ? 'warn' : 'default'} />
       </div>
       {!ready && (
         <div className="card p-4">
@@ -250,16 +251,26 @@ function RateGuard() {
         <details className="card p-4">
           <summary className="cursor-pointer text-sm font-semibold">Recent price checks</summary>
           <table className="table mt-2">
-            <thead><tr><th>When</th><th>Stay date</th><th>Source</th><th>Offers</th><th>Result</th></tr></thead>
+            <thead><tr><th>When</th><th>Stay date</th><th>Source</th><th>Offers</th><th>Sites seen on Google</th><th>Result</th></tr></thead>
             <tbody>{data.runs.map((r) => (
               <tr key={r.id}><td>{fmtDateTime(r.started_at)}</td><td>{fmtDate(r.stay_date)}</td><td>{r.provider}{r.trigger === 'manual' ? ' (by hand)' : ''}</td><td>{r.offers}</td>
-                <td>{r.status === 'failed' ? <span className="text-red-600">{r.error}</span> : <Badge status={r.status === 'ok' ? 'done' : r.status}>{r.status === 'ok' ? 'OK' : label(r.status)}</Badge>}</td></tr>
+                <td className="max-w-xs text-xs text-ink-600">{r.sites?.length ? r.sites.join(', ') : <span className="text-ink-300">—</span>}</td>
+                <td><RunResult run={r} /></td></tr>
             ))}</tbody>
           </table>
         </details>
       )}
     </div>
   );
+}
+
+/** ok + offers = prices found; ok + 0 offers = the call worked but no OTA showed a price on Google for that date. */
+function RunResult({ run: r }) {
+  if (r.status === 'failed') return <span className="text-red-600">{r.error}</span>;
+  if (r.status === 'ok' && !Number(r.offers)) {
+    return <span title="Google Hotels showed no OTA price for this date. Usually no site is advertising the hotel on Google for that night, or it is sold out there."><Badge status="pending">No OTA prices</Badge></span>;
+  }
+  return <Badge status={r.status === 'ok' ? 'done' : r.status}>{r.status === 'ok' ? 'OK' : label(r.status)}</Badge>;
 }
 
 function Suggestions({ onChange }) {
@@ -315,14 +326,14 @@ function PriceTable({ today }) {
   if (!rt) return null;
   const otas = data.otas.filter((o) => rt.days.some((d) => d.otas[o.key]));
   return (
+    <>
+    <AllOtaPrices all={data.all} days={days} setDays={setDays} />
     <div className="card">
       <div className="flex flex-wrap items-center gap-2 border-b border-ink-100 px-4 py-3">
         <h2 className="mr-2">Your rate vs OTAs</h2>
         {data.room_types.map((r) => (
           <button key={r.id} onClick={() => setRoomId(r.id)} className={`rounded-lg px-3 py-1 text-sm font-semibold ${r.id === rt.id ? 'bg-night-900 text-white' : 'bg-ink-100 text-ink-600'}`}>{r.name}</button>
         ))}
-        <div className="flex-1" />
-        <select className="input w-auto py-1" value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={14}>14 days</option><option value={30}>30 days</option></select>
       </div>
       {!rt.mapping && <div className="px-4 py-3 text-sm text-amber-600">{rt.name} is not set up in Rate Guard yet (Setup → Room types).</div>}
       <div className="overflow-x-auto">
@@ -343,7 +354,9 @@ function PriceTable({ today }) {
                     return <td key={o.key} className="text-right tabular-nums" title={x ? `${x.room_name || 'Lowest room'} · shown ${inr(x.rate_paise)} with taxes · seen ${ago(x.seen)}` : ''}>
                       {x ? <>{inr(x.pretax)}<div className="text-[11px] text-ink-400">{inr(x.rate_paise)} incl.</div></> : <span className="text-ink-300">—</span>}</td>;
                   })}
-                  <td className="text-right tabular-nums">{d.cheapest ? <><span className="font-semibold">{inr(d.cheapest.pretax)}</span><div className="text-[11px] text-ink-500">{d.cheapest.name}</div></> : <span className="text-ink-300">No data</span>}</td>
+                  <td className="text-right tabular-nums">{d.cheapest ? <><span className="font-semibold">{inr(d.cheapest.pretax)}</span><div className="text-[11px] text-ink-500">{d.cheapest.name}</div></>
+                    : d.unmatched > 0 ? <span className="text-[11px] text-amber-600" title="OTA prices were found for this date, but none fit this room type's keywords / breakfast / refund settings. See 'Every platform' above, or change the room's matching in Setup.">{d.unmatched} prices, none match this room</span>
+                      : <span className="text-ink-300">No data</span>}</td>
                   <td className="text-right tabular-nums">{d.suggestion ? <span className="font-semibold text-night-900">{inr(d.suggestion.suggested_rate_paise)}</span> : <span className="text-ink-300">—</span>}</td>
                 </tr>
               );
@@ -352,6 +365,73 @@ function PriceTable({ today }) {
         </table>
       </div>
       <p className="px-4 py-2 text-xs text-ink-500">OTA prices are shown before GST so they compare with your rates (which have GST added on the bill). Hover a price for the room and when it was seen.</p>
+    </div>
+    </>
+  );
+}
+
+/**
+ * Every platform's cheapest price per date, whatever the room. Columns = sites seen on Google + sites the hotel
+ * says it sells on (OTA Sync). A listed site that never shows on Google is marked so the owner knows why it is blank.
+ */
+function AllOtaPrices({ all, days, setDays }) {
+  if (!all) return null;
+  const seen = new Set(all.otas.map((o) => o.key));
+  const cols = [...all.otas.map((o) => ({ ...o, onGoogle: true })),
+    ...all.listed.filter((l) => !seen.has(l.key)).map((l) => ({ key: l.key, name: l.name, onGoogle: false }))];
+  const missing = cols.filter((c) => !c.onGoogle);
+  return (
+    <div className="card">
+      <div className="flex flex-wrap items-center gap-2 border-b border-ink-100 px-4 py-3">
+        <h2 className="mr-2">Every platform, every date</h2>
+        <span className="text-xs text-ink-500">Cheapest room on each site, before GST</span>
+        <div className="flex-1" />
+        <select className="input w-auto py-1" value={days} onChange={(e) => setDays(Number(e.target.value))}><option value={14}>14 days</option><option value={30}>30 days</option></select>
+      </div>
+      {!cols.length ? <Empty>No OTA prices yet. Run "Check OTA prices now", or add a price by hand.</Empty> : (
+        <div className="overflow-x-auto">
+          <table className="table">
+            <thead>
+              <tr><th>Date</th>{cols.map((c) => (
+                <th key={c.key} className="text-right">{c.name}{!c.onGoogle && <div className="text-[10px] font-normal normal-case text-amber-600">not on Google</div>}</th>
+              ))}<th className="text-right">Sites</th></tr>
+            </thead>
+            <tbody>
+              {all.days.map((d) => {
+                const n = Object.keys(d.otas).length;
+                const cheapest = Object.values(d.otas).sort((a, b) => a.pretax - b.pretax)[0];
+                return (
+                  <tr key={d.date} className={weekend(d.date) ? 'bg-ink-50/60' : ''}>
+                    <td className="whitespace-nowrap"><span className="font-semibold">{fmtDate(d.date)}</span> <span className="text-xs text-ink-500">{dayName(d.date)}</span></td>
+                    {cols.map((c) => {
+                      const x = d.otas[c.key];
+                      if (!x) return <td key={c.key} className="text-right text-ink-300">—</td>;
+                      const best = x === cheapest && n > 1;
+                      const price = <>{inr(x.pretax)}<div className="text-[11px] text-ink-400">{inr(x.rate_paise)} incl.</div></>;
+                      return (
+                        <td key={c.key} className={`text-right tabular-nums ${best ? 'font-semibold text-brand-700' : ''}`}
+                          title={`${x.room_name || 'Lowest room'} · ${x.rooms} price${x.rooms === 1 ? '' : 's'} on this site · seen ${ago(x.seen)}`}>
+                          {x.link ? <a href={x.link} target="_blank" rel="noreferrer noopener" className="hover:underline">{price}</a> : price}
+                        </td>
+                      );
+                    })}
+                    <td className="whitespace-nowrap text-right text-xs">
+                      {n ? <span className="text-ink-600">{n}</span>
+                        : d.checked && d.check_status === 'failed' ? <span className="text-red-600">Check failed</span>
+                          : d.checked ? <span className="text-amber-600">No OTA on Google</span>
+                            : <span className="text-ink-300">Not checked</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="px-4 py-2 text-xs text-ink-500">
+        Prices come from Google Hotels. Google only shows a site when that site advertises your hotel on Google for that night, so some sites and dates stay blank even if you are listed there.
+        {missing.length > 0 && <> {missing.map((m) => m.name).join(', ')} did not show on Google for these dates — add their price by hand ("Add an OTA price") if you want it compared.</>}
+      </p>
     </div>
   );
 }

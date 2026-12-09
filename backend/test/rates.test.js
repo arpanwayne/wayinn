@@ -451,6 +451,16 @@ test('Rate Guard schedule: near dates every few hours, far dates daily; SerpApi 
   assert.equal(asked[0].api_key, 'test-key');
   const runs = (await pool.query(`SELECT status, offers FROM rate_fetch_runs WHERE hotel_id = 1`)).rows;
   assert.ok(runs.every((r) => r.status === 'ok' && r.offers === 1));
+  // Every platform shows on the dashboard whatever the room matching, and each check lists the sites it saw.
+  const dash = (await call('GET', `/api/rate-guard/dashboard?from=${today}&days=3`, null, tok.owner)).data;
+  assert.ok(dash.all.days[0].otas.makemytrip);
+  assert.equal(dash.all.days[0].checked, true);
+  assert.equal(dash.all.days[2].checked, false); // horizon was 2 days
+  assert.ok(dash.all.otas.some((o) => o.key === 'makemytrip'));
+  assert.ok(Array.isArray(dash.all.listed));
+  assert.equal(typeof dash.room_types[0].days[0].unmatched, 'number');
+  const rgRuns = (await call('GET', '/api/rate-guard', null, tok.owner)).data.runs;
+  assert.deepEqual(rgRuns[0].sites, ['MakeMyTrip']);
   // Errors are recorded, not thrown.
   await pool.query(`DELETE FROM rate_fetch_runs WHERE hotel_id = 1`);
   await schedulerTick({ fetchImpl: async () => new Response(JSON.stringify({ error: 'Invalid API key.' }), { status: 401 }) });

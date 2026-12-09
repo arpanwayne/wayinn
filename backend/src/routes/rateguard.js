@@ -13,6 +13,7 @@ import { normalizePhone } from '../lib/messages.js';
 import { nightlyRates } from '../lib/rates.js';
 import { getProvider, providerList } from '../lib/rateguard/providers/index.js';
 import { matchOffers } from '../lib/rateguard/rules.js';
+import { listChannels } from '../lib/otasync/channels.js';
 import {
   rateGuardAddon, loadConfig, loadRooms, runCheck, addManualOffer, latestOffers, decide, decideAll, sendAlerts,
 } from '../lib/rateguard/engine.js';
@@ -29,8 +30,10 @@ function needAddon(req) {
 r.get('/rate-guard', async (req, res) => {
   const cfg = await loadConfig(req.hotelId);
   const runs = await many(
-    `SELECT id, stay_date::text AS stay_date, provider, status, offers, error, trigger, started_at, finished_at FROM rate_fetch_runs
-      WHERE hotel_id = $1 ORDER BY id DESC LIMIT 20`, [req.hotelId]);
+    `SELECT r.id, r.stay_date::text AS stay_date, r.provider, r.status, r.offers, r.error, r.trigger, r.started_at, r.finished_at,
+            (SELECT array_agg(DISTINCT o.ota_name ORDER BY o.ota_name) FROM rate_observations o WHERE o.run_id = r.id AND NOT o.official) AS sites
+       FROM rate_fetch_runs r
+      WHERE r.hotel_id = $1 ORDER BY r.id DESC LIMIT 20`, [req.hotelId]);
   const counts = await one(
     `SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending,
             count(*) FILTER (WHERE status IN ('approved','auto_applied') AND decided_at > now() - interval '30 days')::int AS applied_30d
@@ -168,6 +171,22 @@ r.get('/rate-guard/dashboard', async (req, res) => {
     `SELECT id, room_type_id, stay_date::text AS stay_date, code, current_rate_paise, suggested_rate_paise, ota_name, ota_rate_paise, reason, alerted_at
        FROM rate_suggestions WHERE hotel_id = $1 AND status = 'pending' AND stay_date >= $2 AND stay_date < $3`, [req.hotelId, from, to]);
   const otaNames = {};
+  // Every site's cheapest price per date, whatever the room (so the owner sees each platform even before room matching is set).
+  const allByDate = {};
+  for (const o of offers) {
+    if (o.official) continue;
+    const day = (allByDate[o.stay_date] ||= {});
+    const cur = day[o.ota];
+    if (!cur || o.pretax < cur.pretax) day[o.ota] = { name: o.ota_name, rate_paise: o.rate_paise, pretax: o.pretax, room_name: o.room_name, link: o.link, seen: o.observed_at, rooms: (cur?.rooms || 0) + 1 };
+    else cur.rooms++;
+  }
+  const allNames = {};
+  for (const day of Object.values(allByDate)) for (const [k, v] of Object.entries(day)) allNames[k] ||= v.name;
+  // Dates checked in the window (to tell "checked, no OTA on Google" from "not checked yet").
+  const checked = await many(
+    `SELECT DISTINCT ON (stay_date) stay_date::text AS stay_date, status, offers, started_at FROM rate_fetch_runs
+      WHERE hotel_id = $1 AND stay_date >= $2 AND stay_date < $3 AND started_at > now() - interval '72 hours' AND status <> 'running'
+      ORDER BY stay_date, started_at DESC`, [req.hotelId, from, to]);
   const out = rooms.map((rm) => ({
     id: rm.id, name: rm.name, mapping: rm.mapping,
     days: grid.get(Number(rm.id)).map((n) => {
@@ -179,15 +198,28 @@ r.get('/rate-guard/dashboard', async (req, res) => {
         if (!otas[o.ota] || o.pretax < otas[o.ota].pretax) otas[o.ota] = { name: o.ota_name, rate_paise: o.rate_paise, pretax: o.pretax, room_name: o.room_name, link: o.link, seen: o.observed_at };
       }
       const cheapest = Object.values(otas).sort((a, b) => a.pretax - b.pretax)[0] || null;
+      const unmatched = all.filter((o) => !o.official).length - matched.length;
       const official = all.find((o) => o.official) || null;
       return {
-        date: n.date, our_rate_paise: n.rate_paise, overridden: n.overridden, stop_sell: n.stop_sell, otas, cheapest,
+        date: n.date, our_rate_paise: n.rate_paise, overridden: n.overridden, stop_sell: n.stop_sell, otas, cheapest, unmatched,
         official: official ? { rate_paise: official.rate_paise, pretax: Number(official.pretax_paise) } : null,
         suggestion: pending.find((p) => p.room_type_id === rm.id && p.stay_date === n.date) || null,
       };
     }),
   }));
-  res.json({ from, to, today, otas: Object.entries(otaNames).map(([key, name]) => ({ key, name })), room_types: out });
+  const listed = (await listChannels(req.hotelId)).map((c) => ({ key: c.channel, name: c.name, mode: c.mode }));
+  const dates = Array.from({ length: days }, (_, i) => addDays(from, i));
+  res.json({
+    from, to, today, otas: Object.entries(otaNames).map(([key, name]) => ({ key, name })), room_types: out,
+    all: {
+      otas: Object.entries(allNames).map(([key, name]) => ({ key, name })),
+      listed, // sites the hotel says it sells on (OTA Sync); those never seen on Google are shown as "not on Google"
+      days: dates.map((d) => {
+        const c = checked.find((x) => x.stay_date === d);
+        return { date: d, checked: !!c, check_status: c?.status || null, checked_at: c?.started_at || null, otas: allByDate[d] || {} };
+      }),
+    },
+  });
 });
 
 r.get('/rate-guard/suggestions', async (req, res) => {
