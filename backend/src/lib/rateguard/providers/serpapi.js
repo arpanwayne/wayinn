@@ -63,28 +63,48 @@ export function parseProperty(data) {
   });
 }
 
+/** Does this text mention the hotel's city? null when we cannot tell (no city set, or no text to check). */
+export function inCity(text, city) {
+  const c = String(city || '').trim().toLowerCase();
+  const t = String(text || '').toLowerCase();
+  if (!c || !t) return null;
+  return t.includes(c);
+}
+
+/** Add the hotel's city to a search unless it is already there, so "Hotel X" does not find a Hotel X in another city. */
+export function withCity(q, city) {
+  const c = String(city || '').trim();
+  if (!c || String(q).toLowerCase().includes(c.toLowerCase())) return String(q);
+  return `${q}, ${c}`;
+}
+
 export default {
   name: 'serpapi',
   label: 'Google Hotels (SerpApi)',
   note: 'Needs SERPAPI_KEY on the server. About one search per stay date per check.',
   ready: () => !!process.env.SERPAPI_KEY,
 
-  async search(query, { checkIn, checkOut }, fetchImpl) {
-    const data = await call({ q: query, check_in_date: checkIn, check_out_date: checkOut, adults: '2' }, fetchImpl);
+  async search(query, { checkIn, checkOut, city }, fetchImpl) {
+    const data = await call({ q: withCity(query, city), check_in_date: checkIn, check_out_date: checkOut, adults: '2' }, fetchImpl);
     if (data.empty) return [];
+    const mark = (p) => ({ ...p, in_city: inCity(p.address, city) });
     // An exact match opens the property itself instead of a list.
     if (data.property_token && data.name) {
-      return [{ token: data.property_token, name: data.name, address: data.address || null, rating: data.overall_rating ?? null, link: data.link || null }];
+      return [mark({ token: data.property_token, name: data.name, address: data.address || null, rating: data.overall_rating ?? null, link: data.link || null })];
     }
-    return (data.properties || []).filter((p) => p.property_token).slice(0, 10).map((p) => ({
-      token: p.property_token, name: p.name, address: p.description || null, rating: p.overall_rating ?? null, link: p.link || null,
+    return (data.properties || []).filter((p) => p.property_token).slice(0, 10).map((p) => mark({
+      token: p.property_token, name: p.name, address: p.address || p.description || null, rating: p.overall_rating ?? null, link: p.link || null,
     }));
   },
 
-  async fetchOffers({ token, name, checkIn, checkOut, adults = 2 }, fetchImpl) {
+  async fetchOffers({ token, name, city, checkIn, checkOut, adults = 2 }, fetchImpl) {
     if (!token) throw new RateDataError('The hotel is not linked to Google Hotels yet', false);
-    const data = await call({ q: name || 'hotel', property_token: token, check_in_date: checkIn, check_out_date: checkOut, adults: String(adults) }, fetchImpl);
+    const data = await call({ q: withCity(name || 'hotel', city), property_token: token, check_in_date: checkIn, check_out_date: checkOut, adults: String(adults) }, fetchImpl);
     if (data.empty) return { offers: [] };
-    return { offers: parseProperty(data) };
+    // Never save another hotel's prices: if Google answers with a property in a different city, stop.
+    if (data.address && inCity(data.address, city) === false) {
+      throw new RateDataError(`Google returned a different hotel (${data.name || 'unknown'}, ${data.address}). Link your hotel again in Setup.`, false);
+    }
+    return { offers: parseProperty(data), property: data.name ? { name: data.name, address: data.address || null } : null };
   },
 };

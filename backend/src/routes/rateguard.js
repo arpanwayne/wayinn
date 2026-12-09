@@ -40,7 +40,7 @@ r.get('/rate-guard', async (req, res) => {
        FROM rate_suggestions WHERE hotel_id = $1`, [req.hotelId]);
   res.json({
     addon: rateGuardAddon(req.hotel), config: cfg, providers: providerList(), rooms: await loadRooms(req.hotelId),
-    runs, ...counts, today: hotelToday(req.hotel.timezone),
+    runs, ...counts, today: hotelToday(req.hotel.timezone), hotel_city: req.hotel.city || null,
     whatsapp_ready: !!(await one(`SELECT 1 AS x FROM hotel_integrations WHERE hotel_id = $1 AND whatsapp_phone_number_id IS NOT NULL AND whatsapp_token IS NOT NULL`, [req.hotelId])),
   });
 });
@@ -124,7 +124,7 @@ r.get('/rate-guard/property-search', rateLimit({ windowMs: 60 * 60 * 1000, limit
   if (!provider.ready()) throw badRequest(`${provider.label} is not set up on the server yet`);
   const checkIn = addDays(hotelToday(req.hotel.timezone), 7);
   try {
-    res.json(await provider.search(q, { checkIn, checkOut: addDays(checkIn, 1) }, req.app.locals.rateFetch));
+    res.json(await provider.search(q, { checkIn, checkOut: addDays(checkIn, 1), city: req.hotel.city }, req.app.locals.rateFetch));
   } catch (e) { throw badRequest(e.message); }
 });
 
@@ -207,7 +207,8 @@ r.get('/rate-guard/dashboard', async (req, res) => {
       };
     }),
   }));
-  const listed = (await listChannels(req.hotelId)).map((c) => ({ key: c.channel, name: c.name, mode: c.mode }));
+  // A missing OTA Sync table (migration not run) must not take the whole price table down.
+  const listed = (await listChannels(req.hotelId).catch((e) => { console.error('rate-guard dashboard: channels', e.message); return []; })).map((c) => ({ key: c.channel, name: c.name, mode: c.mode }));
   const dates = Array.from({ length: days }, (_, i) => addDays(from, i));
   res.json({
     from, to, today, otas: Object.entries(otaNames).map(([key, name]) => ({ key, name })), room_types: out,
